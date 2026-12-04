@@ -46,3 +46,13 @@ def test_expected_hints_on_representative_tools():
     open_world = ['ssh_execute', 'ssh_sudo_execute', 'ssh_connect', 'ssh_forward_port']
     for name in open_world:
         assert tools[name].open_world_hint is True, name
+
+
+def test_no_contradictory_hints():
+    """A tool must never claim to be read-only AND destructive, and open-world
+    tools (arbitrary effect) must not claim to be read-only."""
+    for tool in _all_tools():
+        a = tool.annotations
+        assert not (a.read_only_hint and a.destructive_hint), f'{tool.name}: read-only + destructive'
+        if a.open_world_hint:
+            assert not a.read_only_hint, f'{tool.name}: open-world but read-only'

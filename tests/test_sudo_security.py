@@ -130,3 +130,34 @@ class TestSudoPasswordRedaction:
         s.register_secret_value(PASSWORD)
         assert s._secrets == {}
         assert s.redact(f'x {PASSWORD} y') == 'x *** y'
+
+    @pytest.mark.asyncio
+    async def test_password_redaction_persists_for_later_executes(self, session, mock_ctx):
+        """After a sudo call, the password must stay redacted for the whole
+        session -- a later plain ssh_execute leaking it is still scrubbed."""
+        from mcp_remote_ssh.server.execute import ssh_execute
+
+        _wire_exec(session)
+        await ssh_sudo_execute(mock_ctx, session.session_id, 'whoami', sudo_password=PASSWORD)
+
+        _wire_exec(session, stdout=b'trace: ' + PASSWORD.encode() + b'\n')
+        result = await ssh_execute(mock_ctx, session.session_id, 'dmesg')
+        assert PASSWORD not in result['stdout']
+        assert '***' in result['stdout']
+
+    @pytest.mark.asyncio
+    async def test_password_not_exported_by_later_env_script(self, session, mock_ctx):
+        """The redaction-only registry must not leak into the env script of a
+        later ssh_execute -- only real secrets are exported."""
+        from mcp_remote_ssh.server.execute import _build_env_script, ssh_execute
+
+        _wire_exec(session)
+        await ssh_sudo_execute(mock_ctx, session.session_id, 'whoami', sudo_password=PASSWORD)
+
+        stdin = _wire_exec(session)
+        session._secrets = {'TOKEN': 'tok-abc123'}
+        await ssh_execute(mock_ctx, session.session_id, 'env')
+        script = stdin.write.call_args[0][0]
+        assert 'export TOKEN' in script
+        assert PASSWORD not in script
+        assert _build_env_script(session) == 'export TOKEN=tok-abc123\n'
