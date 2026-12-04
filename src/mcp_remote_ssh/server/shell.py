@@ -175,6 +175,10 @@ async def ssh_shell_wait(
         Shell output when the pattern is found or output stabilizes.
     """
     session = get_shell_session(ctx, session_id)
+    # Floors: a zero poll_interval would busy-loop the shell through the
+    # executor; a zero timeout degenerates the wait entirely.
+    poll_interval = max(float(poll_interval), 0.1)
+    timeout = max(int(timeout), 1)
 
     # Progress is dependency-injected by FastMCP when invoked through the
     # server; in direct calls (tests) it stays unbound and reporting no-ops.

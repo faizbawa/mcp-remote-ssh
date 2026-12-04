@@ -9,17 +9,20 @@ from mcp_remote_ssh.lifespan import LifespanContext, lifespan
 __all__ = ['mcp']
 
 
-def _int_env(name: str, default: int) -> int:
-    """Read an int from the environment, falling back to the default."""
+def _int_env(name: str, default: int, minimum: int) -> int:
+    """Read an int from the environment, falling back to the default on
+    parse errors or values below the minimum (a zero/negative response cap
+    would crash middleware construction at import time)."""
     try:
-        return int(os.environ.get(name, str(default)))
+        value = int(os.environ.get(name, str(default)))
     except ValueError:
         return default
+    return value if value >= minimum else default
 
 
 # 2026-07-28 protocol: clients may cache the tool list for this many seconds.
 # Inert for clients that do not negotiate caching.
-CACHE_TTL = _int_env('MCP_REMOTE_SSH_CACHE_TTL', 300)
+CACHE_TTL = _int_env('MCP_REMOTE_SSH_CACHE_TTL', 300, minimum=0)
 
 # Hard cap on tool responses whose output is unbounded, protecting the
 # client's context (e.g. `cat` on a huge remote log). Responses over the cap
@@ -30,7 +33,7 @@ CACHE_TTL = _int_env('MCP_REMOTE_SSH_CACHE_TTL', 300)
 # schema), so tools with small, fixed-shape results (ssh_connect,
 # ssh_list_sessions, ssh_forward_port, ssh_list_forwards) stay unlimited
 # and keep their structured-output schemas.
-MAX_RESPONSE_BYTES = _int_env('MCP_REMOTE_SSH_MAX_RESPONSE_BYTES', 200_000)
+MAX_RESPONSE_BYTES = _int_env('MCP_REMOTE_SSH_MAX_RESPONSE_BYTES', 200_000, minimum=1024)
 
 UNBOUNDED_OUTPUT_TOOLS = [
     'ssh_execute',

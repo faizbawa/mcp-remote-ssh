@@ -30,6 +30,16 @@
 - **Progress reporting** — `ssh_shell_wait` reports per-cycle progress to clients that request it, instead of being silently busy for up to 300s
 - **Optional Tasks extension** — new `[tasks]` extra (`pip install mcp-remote-ssh[tasks]`); with it, `ssh_shell_wait` can run as a background task for clients supporting `io.modelcontextprotocol/tasks`. Without the extra it runs synchronously as before
 
+### Security (pre-merge review)
+
+- **HTTP transport no longer binds all interfaces by default.** `--host` now defaults to `127.0.0.1`; binding a non-loopback host on SSE/Streamable HTTP without authentication is refused unless the new `--expose` flag is passed explicitly. Previously `--transport streamable-http` served unauthenticated arbitrary command execution on `0.0.0.0`
+- **Transcript commands are now redacted** — an agent embedding a secret or the sudo password inside a command string can no longer leak it back out via `ssh_get_transcript` (stdout/stderr were already scrubbed; the command line itself was not). Debug logs scrub commands too
+- **`ssh_clear_secrets` now clears the redaction-only registry too** (sudo passwords), matching its documented contract that nothing is redacted afterwards; the reported count includes both registries
+- **TOFU known_hosts writes are fully serialized** — the lock now covers paramiko's in-connect auto-save, so concurrent first-time connections can no longer silently drop each other's entries
+- **Total wall-clock bound on exec** — the channel timeout only fires on idle periods, so a continuously streaming command could hang the tool forever despite `timeout`; execution is now also bounded to `timeout + 30s`
+- **Input hardening** — `poll_interval`/`timeout` floors (a zero poll interval busy-looped the shell), and env overrides below safe minimums fall back to defaults instead of crashing at import (`MCP_REMOTE_SSH_MAX_RESPONSE_BYTES=0` previously killed the server with a traceback)
+- **SFTP channel guard** — a server-side close (`get_channel()` returning None) reconnects instead of raising AttributeError
+
 ### Robustness
 
 - **Per-session shell lock** — concurrent `ssh_shell_send`/`ssh_shell_read` calls on one session no longer race on the shell channel and buffer (paramiko calls run in executor threads; the mutations are now serialized)

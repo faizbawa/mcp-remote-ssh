@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shlex
 from typing import Any
 
@@ -9,6 +10,11 @@ from loguru import logger
 from mcp_remote_ssh.models import ExecResult
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import OPEN_WORLD, get_connected_session, run_sync
+
+# Grace added to the user's idle timeout to bound TOTAL wall-clock time. The
+# paramiko channel timeout only fires on idle periods -- a command that
+# streams output continuously would otherwise never trip it.
+_WALL_CLOCK_GRACE_S = 30
 
 
 def _build_env_script(session) -> str:
@@ -20,6 +26,23 @@ def _build_env_script(session) -> str:
     for key, value in session._secrets.items():
         lines.append(f'export {key}={shlex.quote(value)}')
     return '\n'.join(lines) + '\n'
+
+
+async def _run_bounded(session, command, timeout, stdin_data=None) -> dict[str, Any]:
+    """Run _run_remote with a total wall-clock bound of timeout + grace.
+    The channel timeout inside _run_remote only fires on IDLE periods; this
+    bound guarantees the tool call returns even for ever-streaming output."""
+    total = timeout + _WALL_CLOCK_GRACE_S
+    try:
+        return await asyncio.wait_for(
+            run_sync(_run_remote, session, command, timeout, stdin_data), timeout=total
+        )
+    except TimeoutError as exc:
+        msg = (
+            f'Command exceeded the total wall-clock limit of {total}s '
+            f'(idle timeout was {timeout}s): {command[:80]}'
+        )
+        raise RuntimeError(msg) from exc
 
 
 def _run_remote(session, command, timeout, stdin_data=None) -> dict[str, Any]:
@@ -68,12 +91,14 @@ async def ssh_execute(
     Args:
         session_id: The session ID returned by ssh_connect.
         command: Shell command to execute.
-        timeout: Maximum seconds to wait for the command to finish (default: 120).
+        timeout: Maximum idle seconds before the channel times out; total
+            wall-clock is bounded to timeout + 30s (default: 120).
 
     Returns:
         ExecResult with stdout, stderr, and exit_code.
     """
     session = get_connected_session(ctx, session_id)
+    timeout = max(int(timeout), 1)
 
     env_script = _build_env_script(session)
     if env_script:
@@ -84,14 +109,14 @@ async def ssh_execute(
         remote_command = command
         stdin_data = None
 
-    result = await run_sync(_run_remote, session, remote_command, timeout, stdin_data)
-    logger.debug(f'[{session_id}] exec exit={result["exit_code"]}: {command[:80]}')
+    result = await _run_bounded(session, remote_command, timeout, stdin_data)
+    logger.debug(f'[{session_id}] exec exit={result["exit_code"]}: {session.redact(command)[:80]}')
     result['stdout'] = session.redact(result['stdout'])
     result['stderr'] = session.redact(result['stderr'])
     if session.transcript.enabled:
         session.transcript.record(
             'execute',
-            command=command,
+            command=session.redact(command),
             stdout=result['stdout'],
             stderr=result['stderr'],
             exit_code=result['exit_code'],
@@ -121,12 +146,13 @@ async def ssh_sudo_execute(
         session_id: The session ID returned by ssh_connect.
         command: Shell command to execute under sudo.
         sudo_password: Password for sudo prompt (empty for passwordless sudo).
-        timeout: Maximum seconds to wait (default: 120).
+        timeout: Maximum idle seconds; total wall-clock bounded to timeout + 30s (default: 120).
 
     Returns:
         ExecResult with stdout, stderr, and exit_code.
     """
     session = get_connected_session(ctx, session_id)
+    timeout = max(int(timeout), 1)
 
     env_script = _build_env_script(session)
     if sudo_password:
@@ -150,14 +176,14 @@ async def ssh_sudo_execute(
         remote_command = f'sudo -E {command}'
         stdin_data = None
 
-    result = await run_sync(_run_remote, session, remote_command, timeout, stdin_data)
-    logger.debug(f'[{session_id}] sudo exec exit={result["exit_code"]}: {command[:80]}')
+    result = await _run_bounded(session, remote_command, timeout, stdin_data)
+    logger.debug(f'[{session_id}] sudo exec exit={result["exit_code"]}: {session.redact(command)[:80]}')
     result['stdout'] = session.redact(result['stdout'])
     result['stderr'] = session.redact(result['stderr'])
     if session.transcript.enabled:
         session.transcript.record(
             'execute',
-            command=f'sudo {command}',
+            command=session.redact(f'sudo {command}'),
             stdout=result['stdout'],
             stderr=result['stderr'],
             exit_code=result['exit_code'],

@@ -14,8 +14,11 @@ from mcp_remote_ssh.server.helpers import DESTRUCTIVE, OPEN_WORLD, READ_ONLY, ge
 from mcp_remote_ssh.session import SSHSession
 
 # Serializes known_hosts access across concurrent first-time connections so
-# simultaneous TOFU saves cannot clobber each other's entries.
-_KNOWN_HOSTS_LOCK = threading.Lock()
+# simultaneous TOFU saves cannot clobber each other's entries. Reentrant:
+# _apply_host_key_policy acquires it for the load, and _connect holds it
+# across the whole policy+connect sequence because paramiko's AutoAddPolicy
+# saves new keys to known_hosts DURING connect().
+_KNOWN_HOSTS_LOCK = threading.RLock()
 
 _VALID_POLICIES = ('tofu', 'strict', 'ignore')
 
@@ -117,8 +120,18 @@ async def ssh_connect(
         connect_kwargs['look_for_keys'] = True
 
     def _connect() -> None:
-        _apply_host_key_policy(session.client, policy, known_hosts)
-        session.client.connect(**connect_kwargs)
+        if policy == 'ignore':
+            # no file access; just accept any key (legacy lab mode)
+            _apply_host_key_policy(session.client, policy, known_hosts)
+            session.client.connect(**connect_kwargs)
+            return
+        # Hold the known_hosts lock across policy setup AND connect: the
+        # AutoAddPolicy save inside connect() must not interleave with another
+        # first-time connect's known_hosts write (last writer would silently
+        # drop the other's new entry).
+        with _KNOWN_HOSTS_LOCK:
+            _apply_host_key_policy(session.client, policy, known_hosts)
+            session.client.connect(**connect_kwargs)
 
     await run_sync(_connect)
 

@@ -165,8 +165,13 @@ class SSHSession:
 
     @property
     def sftp(self) -> paramiko.SFTPClient:
-        if self._sftp is None or self._sftp.get_channel().closed:
+        if self._sftp is None:
             self._sftp = self.client.open_sftp()
+        else:
+            channel = self._sftp.get_channel()
+            if channel is None or channel.closed:
+                # server-side close: get_channel() can return None
+                self._sftp = self.client.open_sftp()
         return self._sftp
 
     def shell_open(self, term: str = 'xterm', width: int = 200, height: int = 50) -> None:

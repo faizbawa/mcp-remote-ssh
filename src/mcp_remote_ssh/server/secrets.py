@@ -103,8 +103,9 @@ async def ssh_clear_secrets(
     ctx: Context,
     session_id: str,
 ) -> str:
-    """Clear all loaded secrets from the redaction registry. Secrets will
-    no longer be redacted from tool output. Does NOT unset the environment
+    """Clear all secret values from the redaction registry: env-file secrets
+    AND redaction-only values (e.g. sudo passwords). Loaded values will no
+    longer be redacted from tool output. Does NOT unset the environment
     variables from the remote shell.
 
     Args:
@@ -114,7 +115,8 @@ async def ssh_clear_secrets(
         Confirmation message.
     """
     session = get_session(ctx, session_id)
-    count = len(session._secrets)
+    count = len(session._secrets) + len(session._redact_only)
     session._secrets.clear()
-    logger.info(f'[{session_id}] Cleared {count} secrets from redaction registry')
-    return f'Cleared {count} secrets from redaction registry.'
+    session._redact_only.clear()
+    logger.info(f'[{session_id}] Cleared {count} secret values from redaction registry')
+    return f'Cleared {count} secret values from redaction registry.'
