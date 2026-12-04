@@ -131,7 +131,7 @@ Optional environment variables: `MCP_REMOTE_SSH_CACHE_TTL` (tool-list cache hint
 ## Modern MCP features
 
 - **Usage instructions** shipped to every connecting client via the handshake
-- **Interactive confirmations** before destructive writes (`ssh_write_remote_file`, `ssh_upload_file`) — MRTR on 2026-07-28 clients, elicitation on legacy clients; fails closed. Opt out per call with `confirm=False`
+- **Interactive confirmations** before destructive writes (`ssh_write_remote_file`, `ssh_upload_file`) — MRTR on 2026-07-28 clients, elicitation on legacy clients; fails closed. Opt out per call with `confirm=False`. *Trust boundary:* confirmation is client-mediated — a client that auto-accepts elicitations bypasses the human (MRTR on modern clients is the stronger path). Treat the guard as protection against accidental overwrites, not adversarial clients
 - **Response limiting** on unbounded-output tools; **structured outputs** (`ExecResult`, `SessionSummary`, `ForwardInfo`) on fixed-shape tools
 - **Progress notifications** from `ssh_shell_wait`
 - **Tasks extension** (optional `[tasks]` extra): `ssh_shell_wait` can run as a background task on supporting clients

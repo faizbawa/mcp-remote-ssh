@@ -23,8 +23,8 @@
 ### Features (modern MCP)
 
 - **Server-level usage instructions** — every connecting client now receives agent-facing usage guidance (session lifecycle, exec-vs-shell, secret handling, host-key escape hatch) via the MCP handshake
-- **Interactive confirmations for destructive writes** — `ssh_write_remote_file` and `ssh_upload_file` ask the user before overwriting (`confirm=True` default, opt out per call). Uses Multi Round-Trip Requests (`input_required` results) on 2026-07-28 clients and imperative elicitation on legacy clients; fails closed on decline
-- **Response size limiting** — `ResponseLimitingMiddleware` caps unbounded-output tools (execute, sudo, file read, transcript, shell read/send/wait, list dir) at 200 KB (env: `MCP_REMOTE_SSH_MAX_RESPONSE_BYTES`). Fixed-shape tools keep their output schemas; limited tools intentionally lose theirs (a truncated response cannot honor a declared schema)
+- **Interactive confirmations for destructive writes** — `ssh_write_remote_file` and `ssh_upload_file` ask the user before overwriting (`confirm=True` default, opt out per call). Uses Multi Round-Trip Requests (`input_required` results) on 2026-07-28 clients and imperative elicitation on legacy clients; fails closed on decline. *Trust boundary (verified live):* confirmation is client-mediated — a client that auto-accepts elicitations bypasses the human; MRTR on modern clients is the structurally stronger path. Protection against accidental overwrites, not adversarial clients
+- **Response size limiting** — `ResponseLimitingMiddleware` caps unbounded-output tools (execute, sudo, file read, transcript, shell read/send/wait, list dir) at 200 KB (env: `MCP_REMOTE_SSH_MAX_RESPONSE_BYTES`). Fixed-shape tools keep their output schemas; limited tools intentionally lose theirs (a truncated response cannot honor a declared schema). Exec output fields are additionally pre-truncated (~100 KB per field, with a marker) BEFORE serialization, so a flooding command yields a complete, parseable result instead of JSON cut mid-string by the middleware
 - **Structured outputs** — `ssh_execute`/`ssh_sudo_execute` return a typed `ExecResult`, `ssh_connect`/`ssh_list_sessions` a `SessionSummary`, `ssh_forward_port`/`ssh_list_forwards` a `ForwardInfo`; clients get declared output schemas where not response-limited
 - **Tool-list caching hints** — `cache_ttl=300` (env: `MCP_REMOTE_SSH_CACHE_TTL`) per the 2026-07-28 spec
 - **Progress reporting** — `ssh_shell_wait` reports per-cycle progress to clients that request it, instead of being silently busy for up to 300s
@@ -39,6 +39,12 @@
 - **Total wall-clock bound on exec** — the channel timeout only fires on idle periods, so a continuously streaming command could hang the tool forever despite `timeout`; execution is now also bounded to `timeout + 30s`
 - **Input hardening** — `poll_interval`/`timeout` floors (a zero poll interval busy-looped the shell), and env overrides below safe minimums fall back to defaults instead of crashing at import (`MCP_REMOTE_SSH_MAX_RESPONSE_BYTES=0` previously killed the server with a traceback)
 - **SFTP channel guard** — a server-side close (`get_channel()` returning None) reconnects instead of raising AttributeError
+
+### Error message context (live-validation follow-ups)
+
+- Connection failures (DNS, refused, timeout) name the host: `Failed to connect to user@host:port: ...` — auth and host-key errors keep their specific paramiko types
+- Timeout errors name the user's command, not the internal `bash` wrapper used when secrets are loaded
+- SFTP read/write failures name the remote path and hint when the parent directory may be missing (previously a bare `[Errno 2] No such file`)
 
 ### Robustness
 

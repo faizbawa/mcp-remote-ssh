@@ -186,3 +186,95 @@ class TestSftpChannelGuard:
 
         assert session.sftp is live
         session.client.open_sftp.assert_not_called()
+
+
+class TestLiveTestFollowups:
+    """Fixes for findings from the live validation run."""
+
+    @pytest.fixture
+    def session(self):
+        s = SSHSession(host='test-host', username='root')
+        transport = MagicMock()
+        transport.is_active.return_value = True
+        s.client = MagicMock()
+        s.client.get_transport.return_value = transport
+        return s
+
+    @pytest.fixture
+    def mock_ctx(self, session):
+        ctx = MagicMock()
+        ctx.request_context.lifespan_context.sessions.get.return_value = session
+        return ctx
+
+    @pytest.mark.asyncio
+    async def test_output_fields_pretruncated_valid_json(self, session, mock_ctx):
+        """stdout/stderr are capped BEFORE serialization, so a flooding
+        command yields a complete, parseable result with a marker -- the
+        response-limiting middleware never has to cut the JSON mid-string."""
+        from mcp_remote_ssh.server.execute import _FIELD_BUDGET, ssh_execute
+
+        stdin, out, err = _wire_exec(session, stdout=b'x' * (_FIELD_BUDGET * 3))
+        result = await ssh_execute(mock_ctx, session.session_id, 'flood')
+        assert len(result.stdout) < _FIELD_BUDGET + 200
+        assert 'truncated' in result.stdout
+        assert result.exit_code == 0  # full structured result, not mid-cut JSON
+
+    @pytest.mark.asyncio
+    async def test_timeout_error_names_user_command(self, session, mock_ctx, monkeypatch):
+        """With secrets loaded the remote command is a 'bash' wrapper; the
+        timeout error must name the USER's command, not the wrapper."""
+        session._secrets = {'TOKEN': 'tok'}
+        stdin, out, err = _wire_exec(session)
+        out.read.side_effect = TimeoutError()
+
+        with pytest.raises(RuntimeError, match=r'sleep 999'):
+            await ssh_execute(mock_ctx, session.session_id, 'sleep 999', timeout=30)
+        # the wrapper must not be what the user sees
+        try:
+            await ssh_execute(mock_ctx, session.session_id, 'sleep 999', timeout=30)
+        except RuntimeError as e:
+            assert ': bash' not in str(e)
+
+    @pytest.mark.asyncio
+    async def test_connect_error_names_host(self, monkeypatch):
+        """DNS/socket failures must carry the hostname for context."""
+        import socket
+
+        store = MagicMock()
+        store.add = MagicMock()
+        monkeypatch.setattr('mcp_remote_ssh.server.connection.get_store', lambda ctx: store)
+
+        def _fail(*args, **kwargs):
+            raise socket.gaierror(-2, 'Name or service not known')
+
+        monkeypatch.setattr('paramiko.SSHClient.connect', _fail)
+        from mcp_remote_ssh.server.connection import ssh_connect as sc
+
+        with pytest.raises(RuntimeError, match='no-such-host.invalid'):
+            await sc(MagicMock(), 'no-such-host.invalid', timeout=5)
+
+    @staticmethod
+    def _live_sftp():
+        sftp = MagicMock()
+        channel = MagicMock()
+        channel.closed = False
+        sftp.get_channel.return_value = channel
+        return sftp
+
+    @pytest.mark.asyncio
+    async def test_sftp_read_error_names_path(self, session, mock_ctx):
+        from mcp_remote_ssh.server.sftp import ssh_read_remote_file
+
+        session._sftp = self._live_sftp()
+        session._sftp.open.side_effect = FileNotFoundError(2, 'No such file')
+        with pytest.raises(RuntimeError, match='/tmp/missing/dir/file.txt'):
+            await ssh_read_remote_file(mock_ctx, session.session_id, '/tmp/missing/dir/file.txt')
+
+    @pytest.mark.asyncio
+    async def test_sftp_write_error_names_path_with_hint(self, session, mock_ctx):
+        from mcp_remote_ssh.server.sftp import ssh_write_remote_file
+
+        session._sftp = self._live_sftp()
+        session._sftp.open.side_effect = FileNotFoundError(2, 'No such file')
+        with pytest.raises(RuntimeError, match=r'/tmp/no-dir/x\.txt.*parent directory may not exist'):
+            await ssh_write_remote_file(mock_ctx, session.session_id, '/tmp/no-dir/x.txt', 'data', confirm=False)

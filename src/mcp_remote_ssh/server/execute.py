@@ -8,13 +8,25 @@ from fastmcp import Context
 from loguru import logger
 
 from mcp_remote_ssh.models import ExecResult
-from mcp_remote_ssh.server import mcp
+from mcp_remote_ssh.server import MAX_RESPONSE_BYTES, mcp
 from mcp_remote_ssh.server.helpers import OPEN_WORLD, get_connected_session, run_sync
 
 # Grace added to the user's idle timeout to bound TOTAL wall-clock time. The
 # paramiko channel timeout only fires on idle periods -- a command that
 # streams output continuously would otherwise never trip it.
 _WALL_CLOCK_GRACE_S = 30
+
+# Per-field output budget. Truncating stdout/stderr BEFORE serialization keeps
+# the result valid JSON; the response-limiting middleware would otherwise cut
+# the serialized payload mid-string (unparseable) when a command floods output.
+_FIELD_BUDGET = max(MAX_RESPONSE_BYTES // 2 - 200, 1024)
+
+
+def _cap_output(text: str) -> str:
+    """Truncate a single output field to the per-field budget with a marker."""
+    if len(text) <= _FIELD_BUDGET:
+        return text
+    return text[:_FIELD_BUDGET] + f'\n[truncated: output exceeded {_FIELD_BUDGET} characters]\n'
 
 
 def _build_env_script(session) -> str:
@@ -28,30 +40,29 @@ def _build_env_script(session) -> str:
     return '\n'.join(lines) + '\n'
 
 
-async def _run_bounded(session, command, timeout, stdin_data=None) -> dict[str, Any]:
+async def _run_bounded(session, command, timeout, stdin_data=None, display=None) -> dict[str, Any]:
     """Run _run_remote with a total wall-clock bound of timeout + grace.
     The channel timeout inside _run_remote only fires on IDLE periods; this
     bound guarantees the tool call returns even for ever-streaming output."""
     total = timeout + _WALL_CLOCK_GRACE_S
     try:
         return await asyncio.wait_for(
-            run_sync(_run_remote, session, command, timeout, stdin_data), timeout=total
+            run_sync(_run_remote, session, command, timeout, stdin_data, display), timeout=total
         )
     except TimeoutError as exc:
-        msg = (
-            f'Command exceeded the total wall-clock limit of {total}s '
-            f'(idle timeout was {timeout}s): {command[:80]}'
-        )
+        shown = display if display is not None else command
+        msg = f'Command exceeded the total wall-clock limit of {total}s (idle timeout was {timeout}s): {shown[:80]}'
         raise RuntimeError(msg) from exc
 
 
-def _run_remote(session, command, timeout, stdin_data=None) -> dict[str, Any]:
+def _run_remote(session, command, timeout, stdin_data=None, display=None) -> dict[str, Any]:
     """Run a command on an independent exec channel and collect its output.
 
     If stdin_data is given it is written to the channel's stdin and the write
     side is shut down; otherwise stdin is left untouched. On timeout the
     channels are closed and a clear error is raised (paramiko would otherwise
     surface a bare socket.timeout and leak the channel)."""
+    shown = display if display is not None else command
     stdin_ch, stdout_ch, stderr_ch = session.client.exec_command(command, timeout=timeout)
     if stdin_data is not None:
         stdin_ch.write(stdin_data)
@@ -66,12 +77,9 @@ def _run_remote(session, command, timeout, stdin_data=None) -> dict[str, Any]:
                 ch.channel.close()
             except Exception as e:  # noqa: BLE001 -- best-effort cleanup on timeout
                 logger.debug(f'channel close during timeout cleanup failed: {e}')
-        msg = (
-            f'Command timed out after {timeout}s (channel closed, remote process '
-            f'may still be running): {command[:80]}'
-        )
+        msg = f'Command timed out after {timeout}s (channel closed, remote process may still be running): {shown[:80]}'
         raise RuntimeError(msg) from exc
-    return {'stdout': stdout, 'stderr': stderr, 'exit_code': exit_code}
+    return {'stdout': _cap_output(stdout), 'stderr': _cap_output(stderr), 'exit_code': exit_code}
 
 
 @mcp.tool(annotations=OPEN_WORLD)
@@ -109,7 +117,7 @@ async def ssh_execute(
         remote_command = command
         stdin_data = None
 
-    result = await _run_bounded(session, remote_command, timeout, stdin_data)
+    result = await _run_bounded(session, remote_command, timeout, stdin_data, display=command)
     logger.debug(f'[{session_id}] exec exit={result["exit_code"]}: {session.redact(command)[:80]}')
     result['stdout'] = session.redact(result['stdout'])
     result['stderr'] = session.redact(result['stderr'])
@@ -176,7 +184,7 @@ async def ssh_sudo_execute(
         remote_command = f'sudo -E {command}'
         stdin_data = None
 
-    result = await _run_bounded(session, remote_command, timeout, stdin_data)
+    result = await _run_bounded(session, remote_command, timeout, stdin_data, display=command)
     logger.debug(f'[{session_id}] sudo exec exit={result["exit_code"]}: {session.redact(command)[:80]}')
     result['stdout'] = session.redact(result['stdout'])
     result['stderr'] = session.redact(result['stderr'])

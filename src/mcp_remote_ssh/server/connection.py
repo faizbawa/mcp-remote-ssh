@@ -93,10 +93,7 @@ async def ssh_connect(
     store = get_store(ctx)
     policy = host_key_policy.strip().lower()
     if policy not in _VALID_POLICIES:
-        msg = (
-            f"host_key_policy must be one of {', '.join(_VALID_POLICIES)}; "
-            f'got {host_key_policy!r}'
-        )
+        msg = f'host_key_policy must be one of {", ".join(_VALID_POLICIES)}; got {host_key_policy!r}'
         raise ValueError(msg)
     known_hosts = Path(known_hosts_path).expanduser() if known_hosts_path else Path.home() / '.ssh' / 'known_hosts'
 
@@ -120,18 +117,25 @@ async def ssh_connect(
         connect_kwargs['look_for_keys'] = True
 
     def _connect() -> None:
-        if policy == 'ignore':
-            # no file access; just accept any key (legacy lab mode)
-            _apply_host_key_policy(session.client, policy, known_hosts)
-            session.client.connect(**connect_kwargs)
-            return
-        # Hold the known_hosts lock across policy setup AND connect: the
-        # AutoAddPolicy save inside connect() must not interleave with another
-        # first-time connect's known_hosts write (last writer would silently
-        # drop the other's new entry).
-        with _KNOWN_HOSTS_LOCK:
-            _apply_host_key_policy(session.client, policy, known_hosts)
-            session.client.connect(**connect_kwargs)
+        try:
+            if policy == 'ignore':
+                # no file access; just accept any key (legacy lab mode)
+                _apply_host_key_policy(session.client, policy, known_hosts)
+                session.client.connect(**connect_kwargs)
+                return
+            # Hold the known_hosts lock across policy setup AND connect: the
+            # AutoAddPolicy save inside connect() must not interleave with another
+            # first-time connect's known_hosts write (last writer would silently
+            # drop the other's new entry).
+            with _KNOWN_HOSTS_LOCK:
+                _apply_host_key_policy(session.client, policy, known_hosts)
+                session.client.connect(**connect_kwargs)
+        except OSError as exc:
+            # DNS failures, refused connections, timeouts: name the host so an
+            # agent juggling several connections can tell which one failed.
+            # Auth and host-key errors keep their specific paramiko types.
+            msg = f'Failed to connect to {username}@{host}:{port}: {exc}'
+            raise RuntimeError(msg) from exc
 
     await run_sync(_connect)
 

@@ -96,6 +96,13 @@ Conventions:
 
 ## Known gotchas
 
+- **The write-confirmation guard is client-mediated and can be fail-open.**
+  `request_confirmation` issues the question correctly, but on legacy-era
+  connections it uses imperative elicitation — and a client that auto-accepts
+  elicitations (Claude Code does in some non-interactive contexts, verified
+  live) will bypass the human and the write proceeds. Do not rely on the guard
+  as a hard safety interlock; MRTR (modern-protocol clients) is structurally
+  stronger because the client must re-invoke the tool with the answer.
 - `ResponseLimitingMiddleware` nulls a limited tool's advertised
   `outputSchema` (a truncated response cannot honor a declared schema). The
   limiter in `server/__init__.py` is therefore SCOPED to

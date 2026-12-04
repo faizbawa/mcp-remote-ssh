@@ -18,6 +18,14 @@ from mcp_remote_ssh.server.helpers import (
 )
 
 
+def _sftp_error(path: str, exc: Exception) -> RuntimeError:
+    """Wrap a bare SFTP OSError with the path and a likely-cause hint."""
+    hint = ''
+    if getattr(exc, 'errno', None) == 2:  # FileNotFoundError
+        hint = ' (file or parent directory may not exist)'
+    return RuntimeError(f'SFTP operation failed for {path}: {exc}{hint}')
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
 async def ssh_upload_file(
     ctx: Context,
@@ -117,7 +125,10 @@ async def ssh_read_remote_file(
             return data.decode(errors='replace')
         return data
 
-    content = await run_sync(_read)
+    try:
+        content = await run_sync(_read)
+    except OSError as exc:
+        raise _sftp_error(remote_path, exc) from exc
     return session.redact(content)
 
 
@@ -156,7 +167,10 @@ async def ssh_write_remote_file(
             f.write(content)
         return len(content.encode())
 
-    size = await run_sync(_write)
+    try:
+        size = await run_sync(_write)
+    except OSError as exc:
+        raise _sftp_error(remote_path, exc) from exc
     action = 'Appended to' if append else 'Wrote'
     logger.info(f'[{session_id}] {action} {remote_path} ({size} bytes)')
     return f'{action} {session.host}:{remote_path} ({size} bytes)'
@@ -183,12 +197,14 @@ async def ssh_list_remote_dir(
         entries = session.sftp.listdir_attr(remote_path)
         result = []
         for entry in entries:
-            result.append({
-                'name': entry.filename,
-                'size': entry.st_size,
-                'modified': entry.st_mtime,
-                'is_dir': stat.S_ISDIR(entry.st_mode) if entry.st_mode else False,
-            })
+            result.append(
+                {
+                    'name': entry.filename,
+                    'size': entry.st_size,
+                    'modified': entry.st_mtime,
+                    'is_dir': stat.S_ISDIR(entry.st_mode) if entry.st_mode else False,
+                }
+            )
         result.sort(key=lambda e: (not e['is_dir'], e['name']))
         return result
 
