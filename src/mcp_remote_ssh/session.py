@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -120,13 +120,21 @@ class SSHSession:
     _sftp: paramiko.SFTPClient | None = field(default=None, repr=False)
     _forwards: dict[str, PortForward] = field(default_factory=dict, repr=False)
     _secrets: dict[str, str] = field(default_factory=dict, repr=False)
+    _redact_only: list[str] = field(default_factory=list, repr=False)
     transcript: Transcript = field(default_factory=Transcript, repr=False)
 
+    def register_secret_value(self, value: str) -> None:
+        """Register a raw secret value for output redaction without injecting
+        it as an environment variable (unlike _secrets)."""
+        if value and value not in self._redact_only:
+            self._redact_only.append(value)
+
     def redact(self, text: str) -> str:
-        """Replace any loaded secret values with '***' in the given text.
+        """Replace any known secret values with '***' in the given text.
         Processes longest values first to avoid partial-match corruption."""
-        for value in sorted(self._secrets.values(), key=len, reverse=True):
-            if value and value in text:
+        values = [v for v in [*self._secrets.values(), *self._redact_only] if v]
+        for value in sorted(values, key=len, reverse=True):
+            if value in text:
                 text = text.replace(value, '***')
         return text
 

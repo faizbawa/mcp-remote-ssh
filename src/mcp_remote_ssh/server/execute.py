@@ -90,6 +90,10 @@ async def ssh_sudo_execute(
     """Execute a command with sudo on the remote host. If the user already
     has passwordless sudo, leave sudo_password empty.
 
+    The sudo password is fed to `sudo -S` via stdin: it never appears in the
+    remote process tree (/proc/*/cmdline, ps aux) and is automatically
+    redacted from stdout, stderr, and transcripts.
+
     If secrets have been loaded via ssh_load_env_file, they are automatically
     injected as environment variables for this command.
 
@@ -106,22 +110,41 @@ async def ssh_sudo_execute(
     require_connected(session)
 
     env_script = _build_env_script(session)
-
     if sudo_password:
-        actual_cmd = f'echo {_shell_quote(sudo_password)} | sudo -SE {command}'
-    else:
-        actual_cmd = f'sudo -E {command}'
+        # Redact the password from all output for the rest of the session,
+        # without exporting it as an environment variable.
+        session.register_secret_value(sudo_password)
 
     loop = asyncio.get_running_loop()
 
     def _exec() -> dict[str, Any]:
-        if env_script:
-            script = env_script + f'exec bash -c {shlex.quote(actual_cmd)}\n'
+        if sudo_password:
+            # sudo -S reads the password from stdin. With an env script, bash
+            # consumes the script lines up to `exec` and leaves the password
+            # line for sudo (verified: bash does not read ahead past exec).
+            if env_script:
+                script = (
+                    env_script
+                    + f"exec sudo -SE -p '' bash -c {shlex.quote(command)}\n"
+                    + sudo_password
+                    + '\n'
+                )
+                stdin_ch, stdout_ch, stderr_ch = session.client.exec_command('bash', timeout=timeout)
+                stdin_ch.write(script)
+                stdin_ch.channel.shutdown_write()
+            else:
+                stdin_ch, stdout_ch, stderr_ch = session.client.exec_command(
+                    f"sudo -SE -p '' {command}", timeout=timeout
+                )
+                stdin_ch.write(sudo_password + '\n')
+                stdin_ch.channel.shutdown_write()
+        elif env_script:
+            script = env_script + f'exec bash -c {shlex.quote(f"sudo -E {command}")}\n'
             stdin_ch, stdout_ch, stderr_ch = session.client.exec_command('bash', timeout=timeout)
             stdin_ch.write(script)
             stdin_ch.channel.shutdown_write()
         else:
-            _, stdout_ch, stderr_ch = session.client.exec_command(actual_cmd, timeout=timeout)
+            _, stdout_ch, stderr_ch = session.client.exec_command(f'sudo -E {command}', timeout=timeout)
         stdout = stdout_ch.read().decode(errors='replace')
         stderr = stderr_ch.read().decode(errors='replace')
         exit_code = stdout_ch.channel.recv_exit_status()
@@ -140,8 +163,3 @@ async def ssh_sudo_execute(
             exit_code=result['exit_code'],
         )
     return result
-
-
-def _shell_quote(s: str) -> str:
-    """Quote a string for safe use in shell (single-quote wrapping)."""
-    return "'" + s.replace("'", "'\"'\"'") + "'"

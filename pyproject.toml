@@ -54,7 +54,7 @@ indent-width = 4
 lint.select = ["E", "F", "B", "W", "I", "N", "UP", "S", "BLE", "C4", "EM", "ISC"]
 lint.ignore = ["EM102"]
 lint.fixable = ["ALL"]
-lint.per-file-ignores."tests/**/*.py" = ["S101", "S106"]
+lint.per-file-ignores."tests/**/*.py" = ["S101", "S105", "S106"]
 
 format.quote-style = "single"
 format.indent-style = "space"
