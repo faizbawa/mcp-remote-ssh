@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0 (2026-12-04)
+
+### Breaking
+
+- **Python 3.11+ required** (was 3.10) — FastMCP 4.x floor
+
+### Upgrade
+
+- **FastMCP 3.x → 4.2.6** (mcp SDK 1.x → 2.3.0) — the server now speaks the **2026-07-28 MCP protocol revision** (stateless requests, `server/discover`, per-result `serverInfo` in `_meta`) while still serving 2025-era clients via per-connection version negotiation
+- **paramiko 3.x → 4.0.0**
+
+### Notes
+
+- No application code changes required for the FastMCP 4 migration; all 93 tests pass and a live stdio client round-trip (list tools + call tool) was verified against the new protocol
+- Two lint modernizations enabled by the Python 3.11 floor (`datetime.UTC`, `TimeoutError` alias)
+- 21 pre-existing ruff findings remain on `main` (unused imports, hardcoded-password test strings) — untouched here, cleanup to follow separately
+
 ## 0.4.0 (2026-08-17)
 
 ### Features

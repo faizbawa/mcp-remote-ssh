@@ -36,7 +36,7 @@ def _forward_tunnel(
     while not stop_event.is_set():
         try:
             client_sock, addr = server_sock.accept()
-        except socket.timeout:
+        except TimeoutError:
             continue
         except OSError:
             break

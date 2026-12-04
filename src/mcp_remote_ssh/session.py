@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any
 
@@ -26,13 +26,13 @@ class TranscriptEntry:
     def to_dict(self) -> dict[str, Any]:
         return {
             'timestamp': self.timestamp,
-            'time': datetime.fromtimestamp(self.timestamp, tz=timezone.utc).isoformat(),
+            'time': datetime.fromtimestamp(self.timestamp, tz=UTC).isoformat(),
             'event': self.event,
             'data': self.data,
         }
 
     def to_text(self) -> str:
-        ts = datetime.fromtimestamp(self.timestamp, tz=timezone.utc).strftime('%H:%M:%S')
+        ts = datetime.fromtimestamp(self.timestamp, tz=UTC).strftime('%H:%M:%S')
         if self.event == 'execute':
             cmd = self.data.get('command', '')
             exit_code = self.data.get('exit_code', '?')
@@ -170,7 +170,7 @@ class SSHSession:
                 data = self._shell_channel.recv(max_bytes)
                 if data:
                     chunks.append(data.decode(errors='replace'))
-            except socket.timeout:
+            except TimeoutError:
                 break
         new_data = ''.join(chunks)
         self._shell_buffer += new_data
