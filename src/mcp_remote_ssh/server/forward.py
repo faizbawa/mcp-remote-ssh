@@ -9,10 +9,9 @@ from typing import Any
 
 from fastmcp import Context
 from loguru import logger
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session, require_connected
+from mcp_remote_ssh.server.helpers import MUTATING, OPEN_WORLD, READ_ONLY, get_connected_session, get_session
 from mcp_remote_ssh.session import PortForward
 
 
@@ -89,14 +88,7 @@ def _proxy_data(sock: socket.socket, channel, stop_event: threading.Event) -> No
         channel.close()
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=True,
-    )
-)
+@mcp.tool(annotations=OPEN_WORLD)
 async def ssh_forward_port(
     ctx: Context,
     session_id: str,
@@ -118,8 +110,7 @@ async def ssh_forward_port(
     Returns:
         Dict with forward_id, local_port, remote_host, and remote_port.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
+    session = get_connected_session(ctx, session_id)
 
     transport = session.client.get_transport()
 
@@ -149,14 +140,7 @@ async def ssh_forward_port(
     return fwd.summary()
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_list_forwards(ctx: Context, session_id: str) -> list[dict[str, Any]]:
     """List all active port forwards for an SSH session.
 
@@ -170,14 +154,7 @@ async def ssh_list_forwards(ctx: Context, session_id: str) -> list[dict[str, Any
     return [f.summary() for f in session._forwards.values()]
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=MUTATING)
 async def ssh_close_forward(ctx: Context, session_id: str, forward_id: str) -> str:
     """Close a specific port forward.
 
@@ -195,11 +172,7 @@ async def ssh_close_forward(ctx: Context, session_id: str, forward_id: str) -> s
         msg = f'Forward not found: {forward_id}. Active forwards: {active}'
         raise ValueError(msg)
 
-    fwd._stop_event.set()
-    if fwd._server_socket:
-        fwd._server_socket.close()
-    if fwd._thread and fwd._thread.is_alive():
-        fwd._thread.join(timeout=2)
+    fwd.stop()
 
     logger.info(f'[{session_id}] Closed forward {forward_id} (127.0.0.1:{fwd.local_port})')
     return f'Closed forward {forward_id} (127.0.0.1:{fwd.local_port} -> {fwd.remote_host}:{fwd.remote_port})'

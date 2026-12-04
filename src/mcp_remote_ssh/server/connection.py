@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import threading
 from pathlib import Path
 from typing import Any
@@ -8,10 +7,9 @@ from typing import Any
 import paramiko
 from fastmcp import Context
 from loguru import logger
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session, get_store
+from mcp_remote_ssh.server.helpers import DESTRUCTIVE, OPEN_WORLD, READ_ONLY, get_session, get_store, run_sync
 from mcp_remote_ssh.session import SSHSession
 
 # Serializes known_hosts access across concurrent first-time connections so
@@ -52,14 +50,7 @@ def _apply_host_key_policy(client: paramiko.SSHClient, policy: str, known_hosts:
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # noqa: S507
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=True,
-    )
-)
+@mcp.tool(annotations=OPEN_WORLD)
 async def ssh_connect(
     ctx: Context,
     host: str,
@@ -124,13 +115,11 @@ async def ssh_connect(
         connect_kwargs['allow_agent'] = True
         connect_kwargs['look_for_keys'] = True
 
-    loop = asyncio.get_running_loop()
-
     def _connect() -> None:
         _apply_host_key_policy(session.client, policy, known_hosts)
         session.client.connect(**connect_kwargs)
 
-    await loop.run_in_executor(None, _connect)
+    await run_sync(_connect)
 
     if record:
         session.transcript.enabled = True
@@ -141,14 +130,7 @@ async def ssh_connect(
     return session.summary()
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_list_sessions(ctx: Context) -> list[dict[str, Any]]:
     """List all active SSH sessions with their connection status and details.
 
@@ -159,14 +141,7 @@ async def ssh_list_sessions(ctx: Context) -> list[dict[str, Any]]:
     return store.list_all()
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=True,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=DESTRUCTIVE)
 async def ssh_close_session(ctx: Context, session_id: str) -> str:
     """Close an SSH session and release all its resources (shell, SFTP,
     port forwards). WARNING: this kills any running processes in the session.

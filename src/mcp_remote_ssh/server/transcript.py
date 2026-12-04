@@ -4,20 +4,12 @@ import json
 from typing import Any
 
 from fastmcp import Context
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session
+from mcp_remote_ssh.server.helpers import IDEMPOTENT, MUTATING, READ_ONLY, get_session
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=IDEMPOTENT)
 async def ssh_start_recording(ctx: Context, session_id: str) -> str:
     """Start recording all SSH interactions (commands, output, shell I/O)
     for this session. If already recording, this is a no-op.
@@ -36,14 +28,7 @@ async def ssh_start_recording(ctx: Context, session_id: str) -> str:
     return f'Recording started for session {session_id} to {session.host}.'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=IDEMPOTENT)
 async def ssh_stop_recording(ctx: Context, session_id: str) -> str:
     """Stop recording SSH interactions for this session. The transcript
     is preserved and can still be retrieved with ssh_get_transcript.
@@ -62,14 +47,7 @@ async def ssh_stop_recording(ctx: Context, session_id: str) -> str:
     return f'Recording stopped for session {session_id}. {len(session.transcript.entries)} entries captured.'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_get_transcript(
     ctx: Context,
     session_id: str,
@@ -108,14 +86,7 @@ async def ssh_get_transcript(
     }
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=MUTATING)
 async def ssh_save_transcript(
     ctx: Context,
     session_id: str,

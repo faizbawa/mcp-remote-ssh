@@ -105,6 +105,15 @@ class PortForward:
             'remote_port': self.remote_port,
         }
 
+    def stop(self) -> None:
+        """Signal the tunnel thread to stop, close its listening socket,
+        and wait briefly for it to exit."""
+        self._stop_event.set()
+        if self._server_socket:
+            self._server_socket.close()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2)
+
 
 @dataclass
 class SSHSession:
@@ -215,11 +224,7 @@ class SSHSession:
 
         for fwd_id, fwd in list(self._forwards.items()):
             try:
-                fwd._stop_event.set()
-                if fwd._server_socket:
-                    fwd._server_socket.close()
-                if fwd._thread and fwd._thread.is_alive():
-                    fwd._thread.join(timeout=2)
+                fwd.stop()
             except Exception as e:  # noqa: BLE001
                 errors.append(f'Forward {fwd_id}: {e}')
         self._forwards.clear()

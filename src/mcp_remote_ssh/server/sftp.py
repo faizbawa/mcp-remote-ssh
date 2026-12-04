@@ -1,25 +1,22 @@
 from __future__ import annotations
 
-import asyncio
 import stat
 from typing import Any
 
 from fastmcp import Context
 from loguru import logger
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session, require_connected
-
-
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=True,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
+from mcp_remote_ssh.server.helpers import (
+    DESTRUCTIVE,
+    MUTATING,
+    READ_ONLY,
+    get_connected_session,
+    run_sync,
 )
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
 async def ssh_upload_file(
     ctx: Context,
     session_id: str,
@@ -36,29 +33,19 @@ async def ssh_upload_file(
     Returns:
         Confirmation message with file size.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
-
-    loop = asyncio.get_running_loop()
+    session = get_connected_session(ctx, session_id)
 
     def _upload() -> int:
         session.sftp.put(local_path, remote_path)
         info = session.sftp.stat(remote_path)
         return info.st_size
 
-    size = await loop.run_in_executor(None, _upload)
+    size = await run_sync(_upload)
     logger.info(f'[{session_id}] Uploaded {local_path} -> {remote_path} ({size} bytes)')
     return f'Uploaded {local_path} to {session.host}:{remote_path} ({size} bytes)'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=MUTATING)
 async def ssh_download_file(
     ctx: Context,
     session_id: str,
@@ -75,29 +62,19 @@ async def ssh_download_file(
     Returns:
         Confirmation message with file size.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
-
-    loop = asyncio.get_running_loop()
+    session = get_connected_session(ctx, session_id)
 
     def _download() -> int:
         info = session.sftp.stat(remote_path)
         session.sftp.get(remote_path, local_path)
         return info.st_size
 
-    size = await loop.run_in_executor(None, _download)
+    size = await run_sync(_download)
     logger.info(f'[{session_id}] Downloaded {remote_path} -> {local_path} ({size} bytes)')
     return f'Downloaded {session.host}:{remote_path} to {local_path} ({size} bytes)'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_read_remote_file(
     ctx: Context,
     session_id: str,
@@ -115,10 +92,7 @@ async def ssh_read_remote_file(
     Returns:
         File contents as text.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
-
-    loop = asyncio.get_running_loop()
+    session = get_connected_session(ctx, session_id)
 
     def _read() -> str:
         with session.sftp.open(remote_path, 'r') as f:
@@ -130,18 +104,11 @@ async def ssh_read_remote_file(
             return data.decode(errors='replace')
         return data
 
-    content = await loop.run_in_executor(None, _read)
+    content = await run_sync(_read)
     return session.redact(content)
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=True,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=DESTRUCTIVE)
 async def ssh_write_remote_file(
     ctx: Context,
     session_id: str,
@@ -160,10 +127,8 @@ async def ssh_write_remote_file(
     Returns:
         Confirmation message with bytes written.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
+    session = get_connected_session(ctx, session_id)
 
-    loop = asyncio.get_running_loop()
     mode = 'a' if append else 'w'
 
     def _write() -> int:
@@ -171,20 +136,13 @@ async def ssh_write_remote_file(
             f.write(content)
         return len(content.encode())
 
-    size = await loop.run_in_executor(None, _write)
+    size = await run_sync(_write)
     action = 'Appended to' if append else 'Wrote'
     logger.info(f'[{session_id}] {action} {remote_path} ({size} bytes)')
     return f'{action} {session.host}:{remote_path} ({size} bytes)'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_list_remote_dir(
     ctx: Context,
     session_id: str,
@@ -199,10 +157,7 @@ async def ssh_list_remote_dir(
     Returns:
         List of dicts with name, size, modified timestamp, and is_dir flag.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
-
-    loop = asyncio.get_running_loop()
+    session = get_connected_session(ctx, session_id)
 
     def _listdir() -> list[dict[str, Any]]:
         entries = session.sftp.listdir_attr(remote_path)
@@ -217,4 +172,4 @@ async def ssh_list_remote_dir(
         result.sort(key=lambda e: (not e['is_dir'], e['name']))
         return result
 
-    return await loop.run_in_executor(None, _listdir)
+    return await run_sync(_listdir)

@@ -1,25 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-import shlex
 import time
 
 from fastmcp import Context
 from loguru import logger
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session, require_connected, require_shell
-
-
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
+from mcp_remote_ssh.server.helpers import (
+    MUTATING,
+    OPEN_WORLD,
+    READ_ONLY,
+    get_connected_session,
+    get_shell_session,
+    inject_secrets_into_shell,
+    run_sync,
 )
+
+
+@mcp.tool(annotations=MUTATING)
 async def ssh_shell_open(
     ctx: Context,
     session_id: str,
@@ -44,36 +43,21 @@ async def ssh_shell_open(
     Returns:
         Confirmation that the shell is open.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
+    session = get_connected_session(ctx, session_id)
 
-    loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, lambda: session.shell_open(term=term, width=width, height=height))
-
+    await run_sync(session.shell_open, term=term, width=width, height=height)
     await asyncio.sleep(0.5)
 
     # If secrets were loaded before shell_open, inject them now
     if session._secrets:
-        for key, value in session._secrets.items():
-            cmd = f'read -r {key} <<< {shlex.quote(value)} && export {key}\n'
-            await loop.run_in_executor(None, lambda c=cmd: session.shell_send(c))
-        await asyncio.sleep(0.5)
-        # Drain the injection output silently
-        await loop.run_in_executor(None, lambda: session.shell_read())
+        await inject_secrets_into_shell(session)
 
-    initial = await loop.run_in_executor(None, lambda: session.shell_read_buffer(lines=20))
+    initial = await run_sync(session.shell_read_buffer, lines=20)
     logger.info(f'[{session_id}] Interactive shell opened')
     return f'Shell opened on {session.host}.\n\n{session.redact(initial)}'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=True,
-    )
-)
+@mcp.tool(annotations=OPEN_WORLD)
 async def ssh_shell_send(
     ctx: Context,
     session_id: str,
@@ -95,28 +79,19 @@ async def ssh_shell_send(
     Returns:
         Recent shell output (tail of buffer).
     """
-    session = get_session(ctx, session_id)
-    require_shell(session)
+    session = get_shell_session(ctx, session_id)
 
     payload = data + '\n' if press_enter else data
-    loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, lambda: session.shell_send(payload))
+    await run_sync(session.shell_send, payload)
 
     if wait > 0:
         await asyncio.sleep(wait)
 
-    output = await loop.run_in_executor(None, lambda: session.shell_read_buffer(lines=read_lines))
+    output = await run_sync(session.shell_read_buffer, lines=read_lines)
     return session.redact(output)
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_shell_read(
     ctx: Context,
     session_id: str,
@@ -132,22 +107,13 @@ async def ssh_shell_read(
     Returns:
         Recent shell output (tail of buffer).
     """
-    session = get_session(ctx, session_id)
-    require_shell(session)
+    session = get_shell_session(ctx, session_id)
 
-    loop = asyncio.get_running_loop()
-    output = await loop.run_in_executor(None, lambda: session.shell_read_buffer(lines=lines))
+    output = await run_sync(session.shell_read_buffer, lines=lines)
     return session.redact(output)
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=MUTATING)
 async def ssh_shell_send_control(
     ctx: Context,
     session_id: str,
@@ -164,30 +130,21 @@ async def ssh_shell_send_control(
     Returns:
         Confirmation and recent shell output.
     """
-    session = get_session(ctx, session_id)
-    require_shell(session)
+    session = get_shell_session(ctx, session_id)
 
     if len(key) != 1 or not key.isalpha():
         msg = f'key must be a single letter (a-z), got: {key!r}'
         raise ValueError(msg)
 
     ctrl_char = chr(ord(key.lower()) - ord('a') + 1)
-    loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, lambda: session.shell_send(ctrl_char))
+    await run_sync(session.shell_send, ctrl_char)
 
     await asyncio.sleep(0.5)
-    output = await loop.run_in_executor(None, lambda: session.shell_read_buffer(lines=30))
+    output = await run_sync(session.shell_read_buffer, lines=30)
     return f'Sent Ctrl+{key.upper()}\n\n{session.redact(output)}'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=READ_ONLY)
 async def ssh_shell_wait(
     ctx: Context,
     session_id: str,
@@ -210,17 +167,18 @@ async def ssh_shell_wait(
     Returns:
         Shell output when the pattern is found or output stabilizes.
     """
-    session = get_session(ctx, session_id)
-    require_shell(session)
+    session = get_shell_session(ctx, session_id)
 
-    loop = asyncio.get_running_loop()
+    async def _read_buffer() -> str:
+        return await run_sync(session.shell_read_buffer, lines=lines)
+
     start = time.monotonic()
     prev_output = ''
     stable_count = 0
 
     while (time.monotonic() - start) < timeout:
         await asyncio.sleep(poll_interval)
-        output = await loop.run_in_executor(None, lambda: session.shell_read_buffer(lines=lines))
+        output = await _read_buffer()
 
         if pattern and pattern in output:
             return session.redact(output)
@@ -235,7 +193,7 @@ async def ssh_shell_wait(
             prev_output = output
 
     elapsed = int(time.monotonic() - start)
-    output = await loop.run_in_executor(None, lambda: session.shell_read_buffer(lines=lines))
+    output = await _read_buffer()
     if pattern:
         return f'Timeout after {elapsed}s waiting for pattern "{pattern}". Latest output:\n\n{session.redact(output)}'
     return f'Timeout after {elapsed}s (output may still be changing). Latest output:\n\n{session.redact(output)}'

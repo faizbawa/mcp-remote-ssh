@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-import asyncio
 import re
-import shlex
 from pathlib import Path
 
 from fastmcp import Context
 from loguru import logger
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session, require_connected
+from mcp_remote_ssh.server.helpers import (
+    DESTRUCTIVE,
+    MUTATING,
+    get_connected_session,
+    get_session,
+    inject_secrets_into_shell,
+)
 
 _ENV_LINE_RE = re.compile(
     r'^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$'
@@ -34,14 +37,7 @@ def _parse_env_content(content: str) -> dict[str, str]:
     return result
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=MUTATING)
 async def ssh_load_env_file(
     ctx: Context,
     session_id: str,
@@ -69,8 +65,7 @@ async def ssh_load_env_file(
     Returns:
         Confirmation with variable names (never values).
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
+    session = get_connected_session(ctx, session_id)
 
     local_file = Path(file_path).expanduser()
     if not local_file.exists():
@@ -94,29 +89,16 @@ async def ssh_load_env_file(
         f'{", ".join(secrets.keys())}'
     )
 
-    # If a shell is open, inject into the remote session via builtins
+    # If a shell is open, inject only the newly loaded secrets via builtins
     # Using heredoc + read: no fork, value never in /proc/*/cmdline
     if session.has_shell:
-        loop = asyncio.get_running_loop()
-        for key, value in secrets.items():
-            cmd = f'read -r {key} <<< {shlex.quote(value)} && export {key}\n'
-            await loop.run_in_executor(None, lambda c=cmd: session.shell_send(c))
-        await asyncio.sleep(0.5)
-        # Drain buffer silently (don't return it to caller)
-        await loop.run_in_executor(None, lambda: session.shell_read())
+        await inject_secrets_into_shell(session, secrets)
 
     var_names = ', '.join(secrets.keys())
     return f'Loaded {len(secrets)} variables from local:{file_path}: {var_names}'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=True,
-        idempotent_hint=False,
-        open_world_hint=False,
-    )
-)
+@mcp.tool(annotations=DESTRUCTIVE)
 async def ssh_clear_secrets(
     ctx: Context,
     session_id: str,

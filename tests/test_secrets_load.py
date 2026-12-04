@@ -92,3 +92,45 @@ class TestLoadEnvFromLocalFile:
         monkeypatch.setenv('HOME', str(tmp_path))
         result = await ssh_load_env_file(mock_ctx, session.session_id, '~/secrets.env')
         assert 'VAR' in result
+
+
+class TestShellInjectionScope:
+    """ssh_load_env_file with an open shell must inject only the NEWLY loaded
+    secrets -- previously loaded ones were already exported at their own load
+    time (or by ssh_shell_open) and must not be re-sent."""
+
+    @pytest.fixture
+    def session(self):
+        s = SSHSession(host='remote-host', username='root')
+        mock_transport = MagicMock()
+        mock_transport.is_active.return_value = True
+        s.client = MagicMock()
+        s.client.get_transport.return_value = mock_transport
+        return s
+
+    @pytest.fixture
+    def mock_ctx(self, session):
+        ctx = MagicMock()
+        ctx.request_context.lifespan_context.sessions.get.return_value = session
+        return ctx
+
+    @pytest.mark.asyncio
+    async def test_injects_only_new_secrets_into_shell(self, tmp_path, session, mock_ctx):
+        session._secrets = {'OLD_VAR': 'old_value'}  # loaded by an earlier call
+        session.shell_send = MagicMock()
+        session.shell_read = MagicMock()
+        channel = MagicMock()
+        channel.closed = False
+        session._shell_channel = channel  # make has_shell true
+
+        f = tmp_path / 'new.env'
+        f.write_text('NEW_A=aaa\nNEW_B=bbb\n')
+        await ssh_load_env_file(mock_ctx, session.session_id, str(f))
+
+        sent = [c.args[0] for c in session.shell_send.call_args_list]
+        assert len(sent) == 2  # not 3: OLD_VAR must not be re-injected
+        assert any('NEW_A' in s and 'aaa' in s for s in sent)
+        assert any('NEW_B' in s and 'bbb' in s for s in sent)
+        assert not any('OLD_VAR' in s for s in sent)
+        # Each injection uses the fork-free read -r builtin form
+        assert all(s.startswith('read -r ') for s in sent)

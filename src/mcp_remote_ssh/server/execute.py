@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 import shlex
 from typing import Any
 
 from fastmcp import Context
 from loguru import logger
-from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
-from mcp_remote_ssh.server.helpers import get_session, require_connected
+from mcp_remote_ssh.server.helpers import OPEN_WORLD, get_connected_session, run_sync
 
 
 def _build_env_script(session) -> str:
@@ -23,14 +21,22 @@ def _build_env_script(session) -> str:
     return '\n'.join(lines) + '\n'
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=True,
-    )
-)
+def _run_remote(session, command, timeout, stdin_data=None) -> dict[str, Any]:
+    """Run a command on an independent exec channel and collect its output.
+
+    If stdin_data is given it is written to the channel's stdin and the write
+    side is shut down; otherwise stdin is left untouched."""
+    stdin_ch, stdout_ch, stderr_ch = session.client.exec_command(command, timeout=timeout)
+    if stdin_data is not None:
+        stdin_ch.write(stdin_data)
+        stdin_ch.channel.shutdown_write()
+    stdout = stdout_ch.read().decode(errors='replace')
+    stderr = stderr_ch.read().decode(errors='replace')
+    exit_code = stdout_ch.channel.recv_exit_status()
+    return {'stdout': stdout, 'stderr': stderr, 'exit_code': exit_code}
+
+
+@mcp.tool(annotations=OPEN_WORLD)
 async def ssh_execute(
     ctx: Context,
     session_id: str,
@@ -52,27 +58,18 @@ async def ssh_execute(
     Returns:
         Dict with stdout, stderr, and exit_code.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
+    session = get_connected_session(ctx, session_id)
 
     env_script = _build_env_script(session)
-    loop = asyncio.get_running_loop()
+    if env_script:
+        # Feed secrets via stdin so they never appear in /proc/*/cmdline
+        remote_command = 'bash'
+        stdin_data = env_script + f'exec bash -c {shlex.quote(command)}\n'
+    else:
+        remote_command = command
+        stdin_data = None
 
-    def _exec() -> dict[str, Any]:
-        if env_script:
-            # Feed secrets via stdin so they never appear in /proc/*/cmdline
-            script = env_script + f'exec bash -c {shlex.quote(command)}\n'
-            stdin_ch, stdout_ch, stderr_ch = session.client.exec_command('bash', timeout=timeout)
-            stdin_ch.write(script)
-            stdin_ch.channel.shutdown_write()
-        else:
-            _, stdout_ch, stderr_ch = session.client.exec_command(command, timeout=timeout)
-        stdout = stdout_ch.read().decode(errors='replace')
-        stderr = stderr_ch.read().decode(errors='replace')
-        exit_code = stdout_ch.channel.recv_exit_status()
-        return {'stdout': stdout, 'stderr': stderr, 'exit_code': exit_code}
-
-    result = await loop.run_in_executor(None, _exec)
+    result = await run_sync(_run_remote, session, remote_command, timeout, stdin_data)
     logger.debug(f'[{session_id}] exec exit={result["exit_code"]}: {command[:80]}')
     result['stdout'] = session.redact(result['stdout'])
     result['stderr'] = session.redact(result['stderr'])
@@ -87,14 +84,7 @@ async def ssh_execute(
     return result
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=False,
-        idempotent_hint=False,
-        open_world_hint=True,
-    )
-)
+@mcp.tool(annotations=OPEN_WORLD)
 async def ssh_sudo_execute(
     ctx: Context,
     session_id: str,
@@ -121,8 +111,7 @@ async def ssh_sudo_execute(
     Returns:
         Dict with stdout, stderr, and exit_code.
     """
-    session = get_session(ctx, session_id)
-    require_connected(session)
+    session = get_connected_session(ctx, session_id)
 
     env_script = _build_env_script(session)
     if sudo_password:
@@ -130,42 +119,23 @@ async def ssh_sudo_execute(
         # without exporting it as an environment variable.
         session.register_secret_value(sudo_password)
 
-    loop = asyncio.get_running_loop()
-
-    def _exec() -> dict[str, Any]:
-        if sudo_password:
-            # sudo -S reads the password from stdin. With an env script, bash
-            # consumes the script lines up to `exec` and leaves the password
-            # line for sudo (verified: bash does not read ahead past exec).
-            if env_script:
-                script = (
-                    env_script
-                    + f"exec sudo -SE -p '' bash -c {shlex.quote(command)}\n"
-                    + sudo_password
-                    + '\n'
-                )
-                stdin_ch, stdout_ch, stderr_ch = session.client.exec_command('bash', timeout=timeout)
-                stdin_ch.write(script)
-                stdin_ch.channel.shutdown_write()
-            else:
-                stdin_ch, stdout_ch, stderr_ch = session.client.exec_command(
-                    f"sudo -SE -p '' {command}", timeout=timeout
-                )
-                stdin_ch.write(sudo_password + '\n')
-                stdin_ch.channel.shutdown_write()
-        elif env_script:
-            script = env_script + f'exec bash -c {shlex.quote(f"sudo -E {command}")}\n'
-            stdin_ch, stdout_ch, stderr_ch = session.client.exec_command('bash', timeout=timeout)
-            stdin_ch.write(script)
-            stdin_ch.channel.shutdown_write()
+        # sudo -S reads the password from stdin. With an env script, bash
+        # consumes the script lines up to `exec` and leaves the password
+        # line for sudo (verified: bash does not read ahead past exec).
+        if env_script:
+            remote_command = 'bash'
+            stdin_data = env_script + f"exec sudo -SE -p '' bash -c {shlex.quote(command)}\n" + sudo_password + '\n'
         else:
-            _, stdout_ch, stderr_ch = session.client.exec_command(f'sudo -E {command}', timeout=timeout)
-        stdout = stdout_ch.read().decode(errors='replace')
-        stderr = stderr_ch.read().decode(errors='replace')
-        exit_code = stdout_ch.channel.recv_exit_status()
-        return {'stdout': stdout, 'stderr': stderr, 'exit_code': exit_code}
+            remote_command = f"sudo -SE -p '' {command}"
+            stdin_data = sudo_password + '\n'
+    elif env_script:
+        remote_command = 'bash'
+        stdin_data = env_script + f'exec bash -c {shlex.quote(f"sudo -E {command}")}\n'
+    else:
+        remote_command = f'sudo -E {command}'
+        stdin_data = None
 
-    result = await loop.run_in_executor(None, _exec)
+    result = await run_sync(_run_remote, session, remote_command, timeout, stdin_data)
     logger.debug(f'[{session_id}] sudo exec exit={result["exit_code"]}: {command[:80]}')
     result['stdout'] = session.redact(result['stdout'])
     result['stderr'] = session.redact(result['stderr'])
