@@ -1,6 +1,6 @@
 [project]
 name = "mcp-remote-ssh"
-version = "0.5.0"
+version = "0.5.1"
 description = "MCP server for remote SSH operations -- persistent sessions, structured command execution, SFTP file transfer, and port forwarding for AI agents."
 readme = "README.md"
 license = "MIT"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import socket
 import threading
@@ -13,6 +14,26 @@ from typing import Any
 
 import paramiko
 from loguru import logger
+
+# Derived-form redaction (issue #3): the minimum secret length for which
+# base64/hex/reversed forms are registered. Below this, encoded forms are
+# short enough to appear in ordinary output by coincidence.
+_DERIVED_MIN_LENGTH = 8
+
+
+def _derived_forms(value: str) -> list[str]:
+    """Common encodings an agent could use to echo a secret past literal
+    redaction: standard base64 (padded), hex, and reversed. Substring
+    slicing and character-by-character emission remain out of scope -- no
+    output filter can catch those without drowning in false positives."""
+    if not value or len(value) < _DERIVED_MIN_LENGTH:
+        return []
+    raw = value.encode('utf-8', errors='replace')
+    return [
+        base64.b64encode(raw).decode('ascii'),
+        raw.hex(),
+        value[::-1],
+    ]
 
 
 @dataclass
@@ -141,9 +162,24 @@ class SSHSession:
 
     def register_secret_value(self, value: str) -> None:
         """Register a raw secret value for output redaction without injecting
-        it as an environment variable (unlike _secrets)."""
+        it as an environment variable (unlike _secrets). Derived encodings
+        (base64/hex/reversed) are registered alongside, so an agent echoing
+        the secret through a common transformation is still redacted."""
         if value and value not in self._redact_only:
             self._redact_only.append(value)
+        self._register_derived_forms(value)
+
+    def register_secrets(self, secrets: dict[str, str]) -> None:
+        """Load env-file secrets: exported into remote sessions AND redacted
+        from output, including their derived encodings."""
+        self._secrets.update(secrets)
+        for value in secrets.values():
+            self._register_derived_forms(value)
+
+    def _register_derived_forms(self, value: str) -> None:
+        for form in _derived_forms(value):
+            if form not in self._redact_only:
+                self._redact_only.append(form)
 
     def redact(self, text: str) -> str:
         """Replace any known secret values with '***' in the given text.

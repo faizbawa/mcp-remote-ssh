@@ -67,7 +67,7 @@ ssh_execute(session_id="abc", command="uname -a")
 | Secret in remote process tree (exec) | Yes | Secrets fed via stdin, never in `/proc/*/cmdline` |
 | LLM tries `cat` on the env file | N/A | File is local-only, doesn't exist on remote |
 | LLM tries `echo $VAR` | Yes | Output is redacted |
-| Encoded/transformed secret (base64) | No | Only literal matches are redacted |
+| Encoded/transformed secret (base64/hex/reversed) | Partial | Derived encodings of loaded secrets are also redacted (values ≥ 8 chars); arbitrary transformations (substring slicing, char-by-char) are not — see issue #3 |
 | MITM on first SSH connection | Accepted* | TOFU by default — see note below |
 | MITM via changed host key | Yes | Changed keys are rejected (`BadHostKeyException`) |
 | Sudo password in remote process tree | Yes | Fed to `sudo -S` via stdin, never in `/proc/*/cmdline` |

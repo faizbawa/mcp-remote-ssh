@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 (unreleased)
+
+### Security
+
+- **Derived-form redaction (issue #3)** — base64, hex, and reversed encodings of loaded secrets (env-file values and sudo passwords, ≥ 8 characters) are now registered alongside the literal value, so `echo $TOKEN | base64`, `| xxd -p`, and `| rev` are all scrubbed from output. Verified live against a lab host. Shorter values skip derivation to avoid false positives on ordinary output; substring slicing and character-by-character emission remain out of scope for any output filter (documented in the README threat table)
+
 ## 0.5.0 (2026-12-04)
 
 ### Breaking

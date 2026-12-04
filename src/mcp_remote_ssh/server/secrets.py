@@ -82,8 +82,9 @@ async def ssh_load_env_file(
     if not secrets:
         return f'No KEY=VALUE pairs found in {file_path}'
 
-    # Store in the redaction registry
-    session._secrets.update(secrets)
+    # Store in the redaction registry (env-file secrets are exported remotely
+    # AND redacted, including their base64/hex/reversed derived forms)
+    session.register_secrets(secrets)
     logger.info(
         f'[{session_id}] Loaded {len(secrets)} secrets from local file {file_path}: '
         f'{", ".join(secrets.keys())}'

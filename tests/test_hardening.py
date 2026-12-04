@@ -73,16 +73,17 @@ class TestClearSecretsClearsBothRegistries:
         assert session.redact(f'pw={PASSWORD}') == 'pw=***'
 
         result = await ssh_clear_secrets(_mock_ctx(session), session.session_id)
-        assert '1' in result
+        # literal + 3 derived encodings (base64/hex/reversed) of the password
+        assert 'Cleared 4' in result
         assert session.redact(f'pw={PASSWORD}') == f'pw={PASSWORD}'
 
     @pytest.mark.asyncio
     async def test_count_includes_both_registries(self):
         session = _mock_session()
-        session._secrets = {'A': 'a', 'B': 'b'}
-        session.register_secret_value(PASSWORD)
+        session._secrets = {'A': 'a', 'B': 'b'}  # short values: no derived forms
+        session.register_secret_value(PASSWORD)  # 11 chars: +3 derived forms
         result = await ssh_clear_secrets(_mock_ctx(session), session.session_id)
-        assert 'Cleared 3' in result
+        assert 'Cleared 6' in result
 
 
 class TestTranscriptCommandRedaction:
