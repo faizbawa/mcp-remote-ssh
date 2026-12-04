@@ -68,16 +68,21 @@ ssh_execute(session_id="abc", command="uname -a")
 | LLM tries `cat` on the env file | N/A | File is local-only, doesn't exist on remote |
 | LLM tries `echo $VAR` | Yes | Output is redacted |
 | Encoded/transformed secret (base64) | No | Only literal matches are redacted |
-| MITM on first SSH connection | Accepted | `AutoAddPolicy` used — see note below |
+| MITM on first SSH connection | Accepted* | TOFU by default — see note below |
+| MITM via changed host key | Yes | Changed keys are rejected (`BadHostKeyException`) |
+| Sudo password in remote process tree | Yes | Fed to `sudo -S` via stdin, never in `/proc/*/cmdline` |
 
 ### Host key policy
 
-This server uses Paramiko's `AutoAddPolicy` — unknown host keys are accepted without prompting. This is intentional for QE/lab environments where hosts are ephemeral (Beaker, cloud instances, CI machines). The trade-off:
+`ssh_connect` verifies host keys **trust-on-first-use (TOFU)** by default: the first connection to a host trusts its key and persists it to `~/.ssh/known_hosts` (configurable via `known_hosts_path`); any later connection with a *different* key for that host is rejected as a possible MITM.
 
-- **Pro:** Zero-friction connections to newly provisioned machines
-- **Con:** Vulnerable to MITM on the very first connection to an unknown host
+| `host_key_policy` | Behavior |
+|---|---|
+| `tofu` (default) | Trust unknown keys once, persist them, reject changed keys |
+| `strict` | Only hosts already in known_hosts may connect |
+| `ignore` | Accept any key, no persistence (legacy lab mode) |
 
-If you operate on untrusted networks, consider wrapping connections through a VPN or SSH bastion with pre-distributed host keys. A `host_key_policy` parameter may be added in a future release for strict environments.
+For reimaged/ephemeral hosts (Beaker, CI) whose keys change on every provision, pass `host_key_policy='ignore'` — that restores the old zero-friction behavior at the cost of accepting first-connection MITM risk. The remaining TOFU trade-off: a MITM on the very first connection to a genuinely new host is still accepted (as with plain OpenSSH TOFU).
 
 ### Env file format
 
