@@ -8,6 +8,7 @@ from typing import Any
 import paramiko
 from fastmcp import Context
 from loguru import logger
+from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import get_session, get_store
@@ -51,7 +52,14 @@ def _apply_host_key_policy(client: paramiko.SSHClient, policy: str, known_hosts:
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # noqa: S507
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    )
+)
 async def ssh_connect(
     ctx: Context,
     host: str,
@@ -133,7 +141,14 @@ async def ssh_connect(
     return session.summary()
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 async def ssh_list_sessions(ctx: Context) -> list[dict[str, Any]]:
     """List all active SSH sessions with their connection status and details.
 
@@ -144,7 +159,14 @@ async def ssh_list_sessions(ctx: Context) -> list[dict[str, Any]]:
     return store.list_all()
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_close_session(ctx: Context, session_id: str) -> str:
     """Close an SSH session and release all its resources (shell, SFTP,
     port forwards). WARNING: this kills any running processes in the session.

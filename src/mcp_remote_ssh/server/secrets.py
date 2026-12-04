@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastmcp import Context
 from loguru import logger
+from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import get_session, require_connected
@@ -33,7 +34,14 @@ def _parse_env_content(content: str) -> dict[str, str]:
     return result
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_load_env_file(
     ctx: Context,
     session_id: str,
@@ -101,7 +109,14 @@ async def ssh_load_env_file(
     return f'Loaded {len(secrets)} variables from local:{file_path}: {var_names}'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_clear_secrets(
     ctx: Context,
     session_id: str,

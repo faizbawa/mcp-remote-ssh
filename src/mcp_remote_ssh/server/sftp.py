@@ -6,12 +6,20 @@ from typing import Any
 
 from fastmcp import Context
 from loguru import logger
+from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import get_session, require_connected
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_upload_file(
     ctx: Context,
     session_id: str,
@@ -43,7 +51,14 @@ async def ssh_upload_file(
     return f'Uploaded {local_path} to {session.host}:{remote_path} ({size} bytes)'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_download_file(
     ctx: Context,
     session_id: str,
@@ -75,7 +90,14 @@ async def ssh_download_file(
     return f'Downloaded {session.host}:{remote_path} to {local_path} ({size} bytes)'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 async def ssh_read_remote_file(
     ctx: Context,
     session_id: str,
@@ -112,7 +134,14 @@ async def ssh_read_remote_file(
     return session.redact(content)
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_write_remote_file(
     ctx: Context,
     session_id: str,
@@ -148,7 +177,14 @@ async def ssh_write_remote_file(
     return f'{action} {session.host}:{remote_path} ({size} bytes)'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 async def ssh_list_remote_dir(
     ctx: Context,
     session_id: str,

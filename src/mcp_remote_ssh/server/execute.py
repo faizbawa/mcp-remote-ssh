@@ -6,6 +6,7 @@ from typing import Any
 
 from fastmcp import Context
 from loguru import logger
+from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import get_session, require_connected
@@ -22,7 +23,14 @@ def _build_env_script(session) -> str:
     return '\n'.join(lines) + '\n'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    )
+)
 async def ssh_execute(
     ctx: Context,
     session_id: str,
@@ -79,7 +87,14 @@ async def ssh_execute(
     return result
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    )
+)
 async def ssh_sudo_execute(
     ctx: Context,
     session_id: str,

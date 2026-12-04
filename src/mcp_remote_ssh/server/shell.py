@@ -6,12 +6,20 @@ import time
 
 from fastmcp import Context
 from loguru import logger
+from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import get_session, require_connected, require_shell
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_shell_open(
     ctx: Context,
     session_id: str,
@@ -58,7 +66,14 @@ async def ssh_shell_open(
     return f'Shell opened on {session.host}.\n\n{session.redact(initial)}'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    )
+)
 async def ssh_shell_send(
     ctx: Context,
     session_id: str,
@@ -94,7 +109,14 @@ async def ssh_shell_send(
     return session.redact(output)
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 async def ssh_shell_read(
     ctx: Context,
     session_id: str,
@@ -118,7 +140,14 @@ async def ssh_shell_read(
     return session.redact(output)
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_shell_send_control(
     ctx: Context,
     session_id: str,
@@ -151,7 +180,14 @@ async def ssh_shell_send_control(
     return f'Sent Ctrl+{key.upper()}\n\n{session.redact(output)}'
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 async def ssh_shell_wait(
     ctx: Context,
     session_id: str,

@@ -9,6 +9,7 @@ from typing import Any
 
 from fastmcp import Context
 from loguru import logger
+from mcp_types import ToolAnnotations
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import get_session, require_connected
@@ -88,7 +89,14 @@ def _proxy_data(sock: socket.socket, channel, stop_event: threading.Event) -> No
         channel.close()
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    )
+)
 async def ssh_forward_port(
     ctx: Context,
     session_id: str,
@@ -141,7 +149,14 @@ async def ssh_forward_port(
     return fwd.summary()
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 async def ssh_list_forwards(ctx: Context, session_id: str) -> list[dict[str, Any]]:
     """List all active port forwards for an SSH session.
 
@@ -155,7 +170,14 @@ async def ssh_list_forwards(ctx: Context, session_id: str) -> list[dict[str, Any
     return [f.summary() for f in session._forwards.values()]
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    )
+)
 async def ssh_close_forward(ctx: Context, session_id: str, forward_id: str) -> str:
     """Close a specific port forward.
 

@@ -11,6 +11,15 @@
 - **FastMCP 3.x → 4.2.6** (mcp SDK 1.x → 2.3.0) — the server now speaks the **2026-07-28 MCP protocol revision** (stateless requests, `server/discover`, per-result `serverInfo` in `_meta`) while still serving 2025-era clients via per-connection version negotiation
 - **paramiko 3.x → 4.0.0**
 
+### Fixes
+
+- **`ssh_sudo_execute` no longer leaks the sudo password to the remote process tree.** The password is fed to `sudo -S` via stdin instead of `echo <pw> | sudo -SE`, so it never appears in `/proc/*/cmdline` or `ps aux`; it is also registered for output redaction (scrubbed from stdout/stderr/transcripts) without being exported as an env var
+- **Host key verification is now trust-on-first-use (TOFU)** instead of accepting any key. New `host_key_policy` parameter on `ssh_connect`: `tofu` (default — trust an unknown key once, persist to `known_hosts_path`, reject changed keys), `strict` (only pre-known hosts), `ignore` (legacy accept-anything mode for reimaged Beaker/CI hosts). Changed keys for known hosts are rejected with `BadHostKeyException`
+
+### Improvements
+
+- **MCP tool annotations on all 24 tools** — `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` are now set explicitly everywhere, so MCP hosts no longer fall back to the spec default of treating every tool as destructive
+
 ### Notes
 
 - No application code changes required for the FastMCP 4 migration; all 93 tests pass and a live stdio client round-trip (list tools + call tool) was verified against the new protocol
