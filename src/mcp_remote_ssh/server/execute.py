@@ -26,14 +26,28 @@ def _run_remote(session, command, timeout, stdin_data=None) -> dict[str, Any]:
     """Run a command on an independent exec channel and collect its output.
 
     If stdin_data is given it is written to the channel's stdin and the write
-    side is shut down; otherwise stdin is left untouched."""
+    side is shut down; otherwise stdin is left untouched. On timeout the
+    channels are closed and a clear error is raised (paramiko would otherwise
+    surface a bare socket.timeout and leak the channel)."""
     stdin_ch, stdout_ch, stderr_ch = session.client.exec_command(command, timeout=timeout)
     if stdin_data is not None:
         stdin_ch.write(stdin_data)
         stdin_ch.channel.shutdown_write()
-    stdout = stdout_ch.read().decode(errors='replace')
-    stderr = stderr_ch.read().decode(errors='replace')
-    exit_code = stdout_ch.channel.recv_exit_status()
+    try:
+        stdout = stdout_ch.read().decode(errors='replace')
+        stderr = stderr_ch.read().decode(errors='replace')
+        exit_code = stdout_ch.channel.recv_exit_status()
+    except TimeoutError as exc:
+        for ch in (stdin_ch, stdout_ch, stderr_ch):
+            try:
+                ch.channel.close()
+            except Exception as e:  # noqa: BLE001 -- best-effort cleanup on timeout
+                logger.debug(f'channel close during timeout cleanup failed: {e}')
+        msg = (
+            f'Command timed out after {timeout}s (channel closed, remote process '
+            f'may still be running): {command[:80]}'
+        )
+        raise RuntimeError(msg) from exc
     return {'stdout': stdout, 'stderr': stderr, 'exit_code': exit_code}
 
 

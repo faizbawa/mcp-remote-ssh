@@ -30,6 +30,12 @@
 - **Progress reporting** — `ssh_shell_wait` reports per-cycle progress to clients that request it, instead of being silently busy for up to 300s
 - **Optional Tasks extension** — new `[tasks]` extra (`pip install mcp-remote-ssh[tasks]`); with it, `ssh_shell_wait` can run as a background task for clients supporting `io.modelcontextprotocol/tasks`. Without the extra it runs synchronously as before
 
+### Robustness
+
+- **Per-session shell lock** — concurrent `ssh_shell_send`/`ssh_shell_read` calls on one session no longer race on the shell channel and buffer (paramiko calls run in executor threads; the mutations are now serialized)
+- **Bounded transcripts** — recording caps at 10,000 entries (oldest dropped) so a long session cannot grow memory without limit
+- **Friendly exec timeouts** — a timed-out `ssh_execute`/`ssh_sudo_execute` closes the exec channel and raises a clear error instead of surfacing a bare `socket.timeout` and leaking the channel
+
 ### Notes
 
 - No application code changes required for the FastMCP 4 migration; all 93 tests pass and a live stdio client round-trip (list tools + call tool) was verified against the new protocol

@@ -55,16 +55,22 @@ class TranscriptEntry:
 
 
 class Transcript:
-    """Records session I/O for later retrieval or export."""
+    """Records session I/O for later retrieval or export.
 
-    def __init__(self) -> None:
+    Bounded: the oldest entries are dropped beyond max_entries so a long
+    recording session cannot grow memory without limit."""
+
+    def __init__(self, max_entries: int = 10_000) -> None:
         self.enabled: bool = False
+        self.max_entries: int = max_entries
         self.entries: list[TranscriptEntry] = []
 
     def record(self, event: str, **data: Any) -> None:
         if not self.enabled:
             return
         self.entries.append(TranscriptEntry(event=event, data=data))
+        if len(self.entries) > self.max_entries:
+            del self.entries[: len(self.entries) - self.max_entries]
 
     def to_text(self) -> str:
         return '\n'.join(e.to_text() for e in self.entries)
@@ -124,6 +130,7 @@ class SSHSession:
     connected_at: float = field(default_factory=time.time)
 
     client: paramiko.SSHClient = field(default_factory=paramiko.SSHClient, repr=False)
+    _shell_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _shell_channel: paramiko.Channel | None = field(default=None, repr=False)
     _shell_buffer: str = field(default='', repr=False)
     _sftp: paramiko.SFTPClient | None = field(default=None, repr=False)
@@ -163,39 +170,42 @@ class SSHSession:
         return self._sftp
 
     def shell_open(self, term: str = 'xterm', width: int = 200, height: int = 50) -> None:
-        if self.has_shell:
-            return
-        self._shell_channel = self.client.invoke_shell(term=term, width=width, height=height)
-        self._shell_channel.settimeout(0.1)
-        self._shell_buffer = ''
+        with self._shell_lock:
+            if self.has_shell:
+                return
+            self._shell_channel = self.client.invoke_shell(term=term, width=width, height=height)
+            self._shell_channel.settimeout(0.1)
+            self._shell_buffer = ''
 
     def shell_send(self, data: str) -> None:
-        if not self.has_shell:
-            msg = 'No interactive shell open. Call shell_open first.'
-            raise RuntimeError(msg)
-        self._shell_channel.sendall(data.encode())
-        if self.transcript.enabled:
-            self.transcript.record('shell_send', input=self.redact(data))
+        with self._shell_lock:
+            if not self.has_shell:
+                msg = 'No interactive shell open. Call shell_open first.'
+                raise RuntimeError(msg)
+            self._shell_channel.sendall(data.encode())
+            if self.transcript.enabled:
+                self.transcript.record('shell_send', input=self.redact(data))
 
     def shell_read(self, max_bytes: int = 65536) -> str:
-        if not self.has_shell:
-            msg = 'No interactive shell open. Call shell_open first.'
-            raise RuntimeError(msg)
-        chunks: list[str] = []
-        while self._shell_channel.recv_ready():
-            try:
-                data = self._shell_channel.recv(max_bytes)
-                if data:
-                    chunks.append(data.decode(errors='replace'))
-            except TimeoutError:
-                break
-        new_data = ''.join(chunks)
-        self._shell_buffer += new_data
-        if len(self._shell_buffer) > 500_000:
-            self._shell_buffer = self._shell_buffer[-500_000:]
-        if new_data and self.transcript.enabled:
-            self.transcript.record('shell_read', output=self.redact(new_data))
-        return new_data
+        with self._shell_lock:
+            if not self.has_shell:
+                msg = 'No interactive shell open. Call shell_open first.'
+                raise RuntimeError(msg)
+            chunks: list[str] = []
+            while self._shell_channel.recv_ready():
+                try:
+                    data = self._shell_channel.recv(max_bytes)
+                    if data:
+                        chunks.append(data.decode(errors='replace'))
+                except TimeoutError:
+                    break
+            new_data = ''.join(chunks)
+            self._shell_buffer += new_data
+            if len(self._shell_buffer) > 500_000:
+                self._shell_buffer = self._shell_buffer[-500_000:]
+            if new_data and self.transcript.enabled:
+                self.transcript.record('shell_read', output=self.redact(new_data))
+            return new_data
 
     def shell_read_buffer(self, lines: int = 100) -> str:
         self.shell_read()
