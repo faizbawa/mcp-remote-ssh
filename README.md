@@ -119,6 +119,8 @@ ssh_stop_recording(session_id="a1b2c3d4")
 
 ## Installation
 
+Requires **Python 3.11+**.
+
 ```bash
 uvx mcp-remote-ssh        # or: pip install mcp-remote-ssh
 ```
@@ -219,14 +221,17 @@ ssh_forward_port(session_id="a1b2c3d4", remote_port=5432, local_port=15432)
 
 ## Design
 
-Built on **[Paramiko](https://www.paramiko.org/)** (SSH) + **[FastMCP](https://github.com/PrefectHQ/fastmcp)** (MCP protocol).
+Built on **[Paramiko](https://www.paramiko.org/)** (SSH) + **[FastMCP](https://github.com/PrefectHQ/fastmcp)** 4 (MCP protocol).
 
+- Speaks the **2026-07-28 MCP protocol revision** (stateless requests, `server/discover`) while still serving 2025-era clients via per-connection version negotiation
+- All 24 tools declare explicit MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) — enforced by test, so new tools cannot ship unannotated
 - `ssh_execute` uses `exec_command()` for clean structured output with real exit codes
 - When secrets are loaded, `ssh_execute` feeds exports via stdin to a `bash` wrapper, then `exec`s the actual command -- secrets never appear in the process tree
+- `ssh_sudo_execute` feeds the sudo password to `sudo -S` on the channel's stdin -- it never appears in any command line
 - `ssh_shell_*` uses `invoke_shell()` for persistent interactive sessions
-- All blocking Paramiko calls run in `run_in_executor` to stay async
+- All blocking Paramiko calls run in the thread pool via the shared `run_sync()` helper to stay async
 - Shell keeps a 500KB rolling buffer for `shell_read` polling
-- Secret redaction uses longest-first string replacement across all output paths
+- Secret redaction uses longest-first string replacement across all output paths, including redaction-only values (e.g. the sudo password) that are never exported as env vars
 - Session transcripts are in-memory, off by default, and discarded when the session is closed
 
 ## License
