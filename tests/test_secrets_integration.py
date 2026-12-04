@@ -1,12 +1,6 @@
 """Integration tests: verify redaction applies across execute and shell tools."""
 from __future__ import annotations
 
-import asyncio
-from io import BytesIO
-from unittest.mock import MagicMock, patch
-
-import pytest
-
 from mcp_remote_ssh.session import SSHSession
 
 

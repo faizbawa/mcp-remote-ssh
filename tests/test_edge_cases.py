@@ -1,10 +1,8 @@
 """Tests for edge cases identified during review."""
 from __future__ import annotations
 
-import pytest
-
-from mcp_remote_ssh.session import SSHSession
 from mcp_remote_ssh.server.execute import _build_env_script
+from mcp_remote_ssh.session import SSHSession
 
 
 class TestLongestFirstRedaction:

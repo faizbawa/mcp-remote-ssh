@@ -1,13 +1,11 @@
 """Tests for ssh_load_env_file reading from LOCAL filesystem."""
 from __future__ import annotations
 
-import asyncio
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
-from mcp_remote_ssh.server.secrets import _parse_env_content, ssh_load_env_file
+from mcp_remote_ssh.server.secrets import ssh_load_env_file
 from mcp_remote_ssh.session import SSHSession
 
 
