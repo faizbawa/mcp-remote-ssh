@@ -5,6 +5,7 @@ from typing import Any
 
 from fastmcp import Context
 from loguru import logger
+from mcp_types import InputRequiredResult
 
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import (
@@ -12,6 +13,7 @@ from mcp_remote_ssh.server.helpers import (
     MUTATING,
     READ_ONLY,
     get_connected_session,
+    request_confirmation,
     run_sync,
 )
 
@@ -22,18 +24,29 @@ async def ssh_upload_file(
     session_id: str,
     local_path: str,
     remote_path: str,
-) -> str:
-    """Upload a local file to the remote host via SFTP.
+    confirm: bool = True,
+) -> str | InputRequiredResult:
+    """Upload a local file to the remote host via SFTP. Overwrites the remote
+    file if it exists; when confirm=True (default) the user is asked first
+    (via an interactive confirmation on supporting clients).
 
     Args:
         session_id: The session ID returned by ssh_connect.
         local_path: Path to the file on the local machine.
         remote_path: Destination path on the remote host.
+        confirm: Ask the user to confirm the overwrite (default: True).
 
     Returns:
         Confirmation message with file size.
     """
     session = get_connected_session(ctx, session_id)
+
+    if confirm:
+        guard = await request_confirmation(
+            ctx, f'Upload {local_path} to {session.host}:{remote_path} (overwrites if it exists)?'
+        )
+        if guard is not None:
+            return guard
 
     def _upload() -> int:
         session.sftp.put(local_path, remote_path)
@@ -115,7 +128,8 @@ async def ssh_write_remote_file(
     remote_path: str,
     content: str,
     append: bool = False,
-) -> str:
+    confirm: bool = True,
+) -> str | InputRequiredResult:
     """Write text content to a file on the remote host via SFTP.
 
     Args:
@@ -123,11 +137,17 @@ async def ssh_write_remote_file(
         remote_path: Path to the file on the remote host.
         content: Text content to write.
         append: If True, append to existing file instead of overwriting (default: False).
+        confirm: Ask the user to confirm before overwriting (default: True).
 
     Returns:
         Confirmation message with bytes written.
     """
     session = get_connected_session(ctx, session_id)
+
+    if confirm and not append:
+        guard = await request_confirmation(ctx, f'Write to {session.host}:{remote_path} (overwrites if it exists)?')
+        if guard is not None:
+            return guard
 
     mode = 'a' if append else 'w'
 

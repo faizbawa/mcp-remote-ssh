@@ -96,6 +96,18 @@ Conventions:
 
 ## Known gotchas
 
+- `ResponseLimitingMiddleware` nulls a limited tool's advertised
+  `outputSchema` (a truncated response cannot honor a declared schema). The
+  limiter in `server/__init__.py` is therefore SCOPED to
+  `UNBOUNDED_OUTPUT_TOOLS` — if you add a tool with unbounded output, add it
+  to that list; if you add a typed fixed-shape tool, keep it out so it keeps
+  its schema.
+- FastMCP refuses to START a server that has task-enabled tools but no tasks
+  extension registered (validated in the lifespan, not at registration —
+  `list_tools()` will not catch it; `tests/test_modern_features.py::
+  test_server_lifespan_starts` and a live stdio boot will). This is why
+  `ssh_shell_wait` is decorated `task=TASKS_AVAILABLE` (from helpers), which
+  is True only when the `[tasks]` extra is installed.
 - `fastmcp` 4.2+ is a meta-package over `fastmcp-slim`; both install into the
   same `fastmcp/` directory. If you ever see
   `ImportError: cannot import name 'FastMCP' from 'fastmcp' (unknown location)`,

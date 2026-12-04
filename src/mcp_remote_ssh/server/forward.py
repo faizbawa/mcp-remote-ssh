@@ -5,11 +5,11 @@ import select
 import socket
 import threading
 import uuid
-from typing import Any
 
 from fastmcp import Context
 from loguru import logger
 
+from mcp_remote_ssh.models import ForwardInfo
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import MUTATING, OPEN_WORLD, READ_ONLY, get_connected_session, get_session
 from mcp_remote_ssh.session import PortForward
@@ -95,7 +95,7 @@ async def ssh_forward_port(
     remote_port: int,
     local_port: int = 0,
     remote_host: str = 'localhost',
-) -> dict[str, Any]:
+) -> ForwardInfo:
     """Create an SSH port forward (local -> remote). Connections to
     127.0.0.1:local_port will be tunneled through SSH to remote_host:remote_port.
 
@@ -108,7 +108,7 @@ async def ssh_forward_port(
         remote_host: Host on the remote side (default: localhost, i.e. the SSH server itself).
 
     Returns:
-        Dict with forward_id, local_port, remote_host, and remote_port.
+        ForwardInfo with forward_id, local_port, remote_host, and remote_port.
     """
     session = get_connected_session(ctx, session_id)
 
@@ -137,21 +137,21 @@ async def ssh_forward_port(
 
     session._forwards[fwd.forward_id] = fwd
     logger.info(f'[{session_id}] Port forward {fwd.forward_id}: 127.0.0.1:{local_port} -> {remote_host}:{remote_port}')
-    return fwd.summary()
+    return ForwardInfo(**fwd.summary())
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def ssh_list_forwards(ctx: Context, session_id: str) -> list[dict[str, Any]]:
+async def ssh_list_forwards(ctx: Context, session_id: str) -> list[ForwardInfo]:
     """List all active port forwards for an SSH session.
 
     Args:
         session_id: The session ID returned by ssh_connect.
 
     Returns:
-        List of forward info dicts.
+        List of ForwardInfo objects.
     """
     session = get_session(ctx, session_id)
-    return [f.summary() for f in session._forwards.values()]
+    return [ForwardInfo(**f.summary()) for f in session._forwards.values()]
 
 
 @mcp.tool(annotations=MUTATING)

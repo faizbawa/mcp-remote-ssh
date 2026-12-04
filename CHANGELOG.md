@@ -20,6 +20,16 @@
 
 - **MCP tool annotations on all 24 tools** — `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` are now set explicitly everywhere, so MCP hosts no longer fall back to the spec default of treating every tool as destructive
 
+### Features (modern MCP)
+
+- **Server-level usage instructions** — every connecting client now receives agent-facing usage guidance (session lifecycle, exec-vs-shell, secret handling, host-key escape hatch) via the MCP handshake
+- **Interactive confirmations for destructive writes** — `ssh_write_remote_file` and `ssh_upload_file` ask the user before overwriting (`confirm=True` default, opt out per call). Uses Multi Round-Trip Requests (`input_required` results) on 2026-07-28 clients and imperative elicitation on legacy clients; fails closed on decline
+- **Response size limiting** — `ResponseLimitingMiddleware` caps unbounded-output tools (execute, sudo, file read, transcript, shell read/send/wait, list dir) at 200 KB (env: `MCP_REMOTE_SSH_MAX_RESPONSE_BYTES`). Fixed-shape tools keep their output schemas; limited tools intentionally lose theirs (a truncated response cannot honor a declared schema)
+- **Structured outputs** — `ssh_execute`/`ssh_sudo_execute` return a typed `ExecResult`, `ssh_connect`/`ssh_list_sessions` a `SessionSummary`, `ssh_forward_port`/`ssh_list_forwards` a `ForwardInfo`; clients get declared output schemas where not response-limited
+- **Tool-list caching hints** — `cache_ttl=300` (env: `MCP_REMOTE_SSH_CACHE_TTL`) per the 2026-07-28 spec
+- **Progress reporting** — `ssh_shell_wait` reports per-cycle progress to clients that request it, instead of being silently busy for up to 300s
+- **Optional Tasks extension** — new `[tasks]` extra (`pip install mcp-remote-ssh[tasks]`); with it, `ssh_shell_wait` can run as a background task for clients supporting `io.modelcontextprotocol/tasks`. Without the extra it runs synchronously as before
+
 ### Notes
 
 - No application code changes required for the FastMCP 4 migration; all 93 tests pass and a live stdio client round-trip (list tools + call tool) was verified against the new protocol

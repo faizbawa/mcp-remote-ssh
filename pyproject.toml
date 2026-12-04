@@ -24,6 +24,12 @@ dependencies = [
     "loguru>=0.7",
 ]
 
+[project.optional-dependencies]
+# Enables the MCP Tasks extension: tools marked task=True (ssh_shell_wait)
+# can run as background tasks for clients that support it. Without this
+# extra those tools simply run synchronously.
+tasks = ["fastmcp[tasks]>=4.2,<5"]
+
 [[project.authors]]
 name = "Mohammadfaiz Bawa"
 

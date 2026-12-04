@@ -122,8 +122,19 @@ ssh_stop_recording(session_id="a1b2c3d4")
 Requires **Python 3.11+**.
 
 ```bash
-uvx mcp-remote-ssh        # or: pip install mcp-remote-ssh
+uvx mcp-remote-ssh                    # or: pip install mcp-remote-ssh
+uvx mcp-remote-ssh[tasks]             # with the MCP Tasks extension (optional)
 ```
+
+Optional environment variables: `MCP_REMOTE_SSH_CACHE_TTL` (tool-list cache hint, default 300s) and `MCP_REMOTE_SSH_MAX_RESPONSE_BYTES` (response cap for unbounded-output tools, default 200000).
+
+## Modern MCP features
+
+- **Usage instructions** shipped to every connecting client via the handshake
+- **Interactive confirmations** before destructive writes (`ssh_write_remote_file`, `ssh_upload_file`) — MRTR on 2026-07-28 clients, elicitation on legacy clients; fails closed. Opt out per call with `confirm=False`
+- **Response limiting** on unbounded-output tools; **structured outputs** (`ExecResult`, `SessionSummary`, `ForwardInfo`) on fixed-shape tools
+- **Progress notifications** from `ssh_shell_wait`
+- **Tasks extension** (optional `[tasks]` extra): `ssh_shell_wait` can run as a background task on supporting clients
 
 ## Configuration
 

@@ -8,6 +8,7 @@ import paramiko
 from fastmcp import Context
 from loguru import logger
 
+from mcp_remote_ssh.models import SessionSummary
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import DESTRUCTIVE, OPEN_WORLD, READ_ONLY, get_session, get_store, run_sync
 from mcp_remote_ssh.session import SSHSession
@@ -62,7 +63,7 @@ async def ssh_connect(
     record: bool = False,
     host_key_policy: str = 'tofu',
     known_hosts_path: str = '',
-) -> dict[str, Any]:
+) -> SessionSummary:
     """Connect to a remote host via SSH. Returns a session_id for use with all
     other tools. Supports password and key-based authentication.
 
@@ -84,7 +85,7 @@ async def ssh_connect(
         known_hosts_path: known_hosts file to use (default: ~/.ssh/known_hosts).
 
     Returns:
-        Session info dict with session_id, host, and connection status.
+        SessionSummary with session_id, host, and connection status.
     """
     store = get_store(ctx)
     policy = host_key_policy.strip().lower()
@@ -127,18 +128,18 @@ async def ssh_connect(
 
     await store.add(session)
     logger.info(f'Connected to {username}@{host}:{port} as session {session.session_id}')
-    return session.summary()
+    return SessionSummary(**session.summary())
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def ssh_list_sessions(ctx: Context) -> list[dict[str, Any]]:
+async def ssh_list_sessions(ctx: Context) -> list[SessionSummary]:
     """List all active SSH sessions with their connection status and details.
 
     Returns:
-        List of session info dicts.
+        List of SessionSummary objects.
     """
     store = get_store(ctx)
-    return store.list_all()
+    return [SessionSummary(**s) for s in store.list_all()]
 
 
 @mcp.tool(annotations=DESTRUCTIVE)

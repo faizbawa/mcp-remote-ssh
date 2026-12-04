@@ -4,6 +4,7 @@ import asyncio
 import time
 
 from fastmcp import Context
+from fastmcp.dependencies import Progress
 from loguru import logger
 
 from mcp_remote_ssh.server import mcp
@@ -11,6 +12,7 @@ from mcp_remote_ssh.server.helpers import (
     MUTATING,
     OPEN_WORLD,
     READ_ONLY,
+    TASKS_AVAILABLE,
     get_connected_session,
     get_shell_session,
     inject_secrets_into_shell,
@@ -144,7 +146,7 @@ async def ssh_shell_send_control(
     return f'Sent Ctrl+{key.upper()}\n\n{session.redact(output)}'
 
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=READ_ONLY, task=TASKS_AVAILABLE)
 async def ssh_shell_wait(
     ctx: Context,
     session_id: str,
@@ -152,10 +154,15 @@ async def ssh_shell_wait(
     timeout: int = 300,
     poll_interval: float = 2.0,
     lines: int = 100,
+    progress: Progress = Progress(),  # noqa: B008 -- FastMCP dependency injection
 ) -> str:
     """Wait for the shell output to contain a specific pattern, or for the
     output to stabilize (no new output for two poll intervals). Useful for
     waiting on long-running commands to complete.
+
+    Long waits report progress to the client (when the client requested
+    progress notifications). On clients that support the MCP Tasks extension
+    this tool may run as a background task instead of blocking the call.
 
     Args:
         session_id: The session ID returned by ssh_connect.
@@ -169,16 +176,34 @@ async def ssh_shell_wait(
     """
     session = get_shell_session(ctx, session_id)
 
+    # Progress is dependency-injected by FastMCP when invoked through the
+    # server; in direct calls (tests) it stays unbound and reporting no-ops.
+    bound = progress._impl is not None
+
+    async def _report(cycle: int, total_cycles: int) -> None:
+        if bound:
+            await progress.set_message(
+                f"waiting for {'pattern ' + pattern if pattern else 'stable output'} "
+                f'({cycle}/{total_cycles} cycles, {int(time.monotonic() - start)}s elapsed)'
+            )
+            await progress.increment()
+
     async def _read_buffer() -> str:
         return await run_sync(session.shell_read_buffer, lines=lines)
 
     start = time.monotonic()
     prev_output = ''
     stable_count = 0
+    total_cycles = max(1, int(timeout / poll_interval)) if bound else 0
+    if bound:
+        await progress.set_total(total_cycles)
 
+    cycle = 0
     while (time.monotonic() - start) < timeout:
         await asyncio.sleep(poll_interval)
         output = await _read_buffer()
+        cycle += 1
+        await _report(cycle, total_cycles)
 
         if pattern and pattern in output:
             return session.redact(output)

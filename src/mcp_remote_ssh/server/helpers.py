@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib.util
 import shlex
 from typing import Any
 
-from mcp_types import ToolAnnotations
+from fastmcp.exceptions import ToolError
+from mcp_types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult, ToolAnnotations
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcp_remote_ssh.session import SSHSession
+
+# True when the optional `mcp-remote-ssh[tasks]` extra is installed. Tools may
+# only be marked task=True when this is True -- FastMCP refuses to start a
+# server that has task-enabled tools without the tasks extension registered.
+TASKS_AVAILABLE = importlib.util.find_spec('fastmcp_tasks') is not None
 
 # Shared tool annotation presets. The MCP spec defaults destructiveHint=true
 # when absent, so every tool must set all four hints explicitly -- reuse one
@@ -104,3 +112,74 @@ async def inject_secrets_into_shell(session: SSHSession, secrets: dict[str, str]
     await asyncio.sleep(0.5)
     # Drain the injection output silently (don't return it to caller)
     await run_sync(session.shell_read)
+
+
+# --- Destructive-operation confirmation (MRTR, SEP-2322) -------------------
+
+_CONFIRM_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'ok': {
+            'type': 'boolean',
+            'description': 'Proceed with this operation?',
+        }
+    },
+    'required': ['ok'],
+}
+
+
+def _is_modern_protocol(ctx: Any) -> bool:
+    """True when the negotiated protocol era uses Multi Round-Trip Requests
+    (2026-07-28+) instead of server-initiated elicitation."""
+    version = getattr(getattr(ctx, 'request_context', None), 'protocol_version', None)
+    return version in MODERN_PROTOCOL_VERSIONS
+
+
+async def request_confirmation(ctx: Any, message: str, *, key: str = 'confirm') -> InputRequiredResult | None:
+    """Dual-era confirmation guard for destructive operations. Fails closed.
+
+    Modern protocol (MRTR): on the first round returns an InputRequiredResult
+    that the calling tool MUST return to the client unchanged; the client
+    re-invokes the tool with the answer in ctx.input_responses, which this
+    guard then validates. Legacy protocol: performs an imperative ctx.elicit()
+    round-trip inline.
+
+    Returns None when the operation may proceed. Raises ToolError when the
+    user declined, cancelled, or dismissed the question.
+
+    Tool-side usage:
+
+        guard = await request_confirmation(ctx, 'Overwrite /etc/app/config?')
+        if guard is not None:
+            return guard  # question sent; tool will be re-invoked with the answer
+    """
+    if _is_modern_protocol(ctx):
+        responses = ctx.input_responses
+        if not responses:
+            return InputRequiredResult(
+                result_type='input_required',
+                input_requests={
+                    key: ElicitRequest(
+                        params=ElicitRequestFormParams(
+                            message=message,
+                            requested_schema=_CONFIRM_SCHEMA,
+                        ),
+                    )
+                },
+            )
+        answer = responses.get(key)
+        granted = (
+            answer is not None
+            and getattr(answer, 'action', None) == 'accept'
+            and bool((getattr(answer, 'content', None) or {}).get('ok'))
+        )
+        if not granted:
+            raise ToolError(f'Operation cancelled by user: {message}')
+        return None
+
+    # Legacy protocol: imperative elicitation round-trip
+    result = await ctx.elicit(message, response_type=bool)
+    accepted = getattr(result, 'action', None) == 'accept' and bool(getattr(result, 'data', False))
+    if not accepted:
+        raise ToolError(f'Operation cancelled by user: {message}')
+    return None

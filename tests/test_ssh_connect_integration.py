@@ -105,8 +105,8 @@ class TestTofuLifecycle:
         kh = tmp_path / 'known_hosts'
         result = await _connect(mock_ctx, server, known_hosts_path=str(kh))
 
-        assert result['session_id']
-        assert result['host'] == '127.0.0.1'
+        assert result.session_id
+        assert result.host == '127.0.0.1'
         # The key must be persisted under the [host]:port name for non-22 ports
         content = kh.read_text()
         assert f'[127.0.0.1]:{server.port}' in content
@@ -117,7 +117,7 @@ class TestTofuLifecycle:
         kh = tmp_path / 'known_hosts'
         await _connect(mock_ctx, server, known_hosts_path=str(kh))
         result = await _connect(mock_ctx, server, known_hosts_path=str(kh))
-        assert result['session_id']
+        assert result.session_id
 
     @pytest.mark.asyncio
     async def test_changed_key_is_rejected(self, mock_ctx, tmp_path):
@@ -150,7 +150,7 @@ class TestTofuLifecycle:
         reimaged = FakeSSHServer(paramiko.ECDSAKey.generate(), port=original.port)
         try:
             result = await _connect(mock_ctx, reimaged, host_key_policy='ignore', known_hosts_path=str(kh))
-            assert result['session_id']
+            assert result.session_id
         finally:
             reimaged.stop()
 

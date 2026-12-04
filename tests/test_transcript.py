@@ -483,8 +483,8 @@ class TestTranscriptTools:
         session.client.exec_command.return_value = (MagicMock(), stdout, stderr)
 
         result = await ssh_execute(mock_ctx, session.session_id, 'echo hello')
-        assert result['exit_code'] == 0
-        assert result['stdout'] == 'hello\n'
+        assert result.exit_code == 0
+        assert result.stdout == 'hello\n'
         assert len(session.transcript.entries) == 1
         assert session.transcript.entries[0].event == 'execute'
         assert session.transcript.entries[0].data['command'] == 'echo hello'
@@ -518,7 +518,7 @@ class TestTranscriptTools:
         session.client.exec_command.return_value = (MagicMock(), stdout, stderr)
 
         result = await ssh_execute(mock_ctx, session.session_id, 'curl -H ...')
-        assert 'supersecret123' not in result['stdout']
+        assert 'supersecret123' not in result.stdout
         assert 'supersecret123' not in session.transcript.entries[0].data['stdout']
         assert '***' in session.transcript.entries[0].data['stdout']
 

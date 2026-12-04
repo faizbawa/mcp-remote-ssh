@@ -6,6 +6,7 @@ from typing import Any
 from fastmcp import Context
 from loguru import logger
 
+from mcp_remote_ssh.models import ExecResult
 from mcp_remote_ssh.server import mcp
 from mcp_remote_ssh.server.helpers import OPEN_WORLD, get_connected_session, run_sync
 
@@ -42,7 +43,7 @@ async def ssh_execute(
     session_id: str,
     command: str,
     timeout: int = 120,
-) -> dict[str, Any]:
+) -> ExecResult:
     """Execute a command on the remote host and return structured output.
     Each call runs in an independent exec channel -- no state is shared
     between calls (use ssh_shell_* tools for persistent state).
@@ -56,7 +57,7 @@ async def ssh_execute(
         timeout: Maximum seconds to wait for the command to finish (default: 120).
 
     Returns:
-        Dict with stdout, stderr, and exit_code.
+        ExecResult with stdout, stderr, and exit_code.
     """
     session = get_connected_session(ctx, session_id)
 
@@ -81,7 +82,7 @@ async def ssh_execute(
             stderr=result['stderr'],
             exit_code=result['exit_code'],
         )
-    return result
+    return ExecResult(**result)
 
 
 @mcp.tool(annotations=OPEN_WORLD)
@@ -91,7 +92,7 @@ async def ssh_sudo_execute(
     command: str,
     sudo_password: str = '',
     timeout: int = 120,
-) -> dict[str, Any]:
+) -> ExecResult:
     """Execute a command with sudo on the remote host. If the user already
     has passwordless sudo, leave sudo_password empty.
 
@@ -109,7 +110,7 @@ async def ssh_sudo_execute(
         timeout: Maximum seconds to wait (default: 120).
 
     Returns:
-        Dict with stdout, stderr, and exit_code.
+        ExecResult with stdout, stderr, and exit_code.
     """
     session = get_connected_session(ctx, session_id)
 
@@ -147,4 +148,4 @@ async def ssh_sudo_execute(
             stderr=result['stderr'],
             exit_code=result['exit_code'],
         )
-    return result
+    return ExecResult(**result)

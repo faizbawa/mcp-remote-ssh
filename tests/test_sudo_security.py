@@ -106,14 +106,14 @@ class TestSudoPasswordRedaction:
     async def test_password_redacted_from_output(self, session, mock_ctx):
         _wire_exec(session, stdout=b'auth failed for ' + PASSWORD.encode() + b'\n')
         result = await ssh_sudo_execute(mock_ctx, session.session_id, 'whoami', sudo_password=PASSWORD)
-        assert PASSWORD not in result['stdout']
-        assert '***' in result['stdout']
+        assert PASSWORD not in result.stdout
+        assert '***' in result.stdout
 
     @pytest.mark.asyncio
     async def test_password_redacted_from_stderr(self, session, mock_ctx):
         _wire_exec(session, stderr=b'sudo: ' + PASSWORD.encode() + b' is not in sudoers\n')
         result = await ssh_sudo_execute(mock_ctx, session.session_id, 'whoami', sudo_password=PASSWORD)
-        assert PASSWORD not in result['stderr']
+        assert PASSWORD not in result.stderr
 
     @pytest.mark.asyncio
     async def test_password_redacted_from_transcript(self, session, mock_ctx):
@@ -142,8 +142,8 @@ class TestSudoPasswordRedaction:
 
         _wire_exec(session, stdout=b'trace: ' + PASSWORD.encode() + b'\n')
         result = await ssh_execute(mock_ctx, session.session_id, 'dmesg')
-        assert PASSWORD not in result['stdout']
-        assert '***' in result['stdout']
+        assert PASSWORD not in result.stdout
+        assert '***' in result.stdout
 
     @pytest.mark.asyncio
     async def test_password_not_exported_by_later_env_script(self, session, mock_ctx):
